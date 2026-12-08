@@ -8,17 +8,12 @@ import "./ui/demo.css";
 
 type State = "off" | "ready" | "listening" | "thinking";
 
-/** A frame plus its dots with steadied scenery, which the ASCII look shows. */
-interface Still extends LayerFrame {
-  calm: Uint8Array;
-}
-
 interface Film {
-  buffer: FrameBuffer<Still>;
+  buffer: FrameBuffer<LayerFrame>;
   steady: Steady;
   /** Position in the whole film of the first frame of this stream. */
   first: number;
-  shown?: [Still, Still, Look];
+  shown?: [LayerFrame, LayerFrame];
 }
 
 /** The film so far, as the live server reports it. */
@@ -98,11 +93,9 @@ function tick(now: number): void {
 
   const blend = film?.buffer.advance(dt);
   if (film && renderer && blend) {
-    if (blend.a !== film.shown?.[0] || blend.b !== film.shown?.[1] || options.look !== film.shown?.[2]) {
-      // Glyphs flip at the slightest shimmer, particles fade smoothly: only ASCII needs the calm tone.
-      const pick = (f: Still): LayerFrame => (options.look === "ascii" ? { ...f, dots: f.calm } : f);
-      renderer.upload(pick(blend.a), pick(blend.b));
-      film.shown = [blend.a, blend.b, options.look];
+    if (blend.a !== film.shown?.[0] || blend.b !== film.shown?.[1]) {
+      renderer.upload(blend.a, blend.b);
+      film.shown = [blend.a, blend.b];
     }
     renderer.render(blend.mix, options, time, scatter);
     follow(film.first + film.buffer.consumed + blend.mix);
@@ -269,10 +262,10 @@ async function project(atlas: WebGLTexture): Promise<never> {
       const first = Number(response.headers.get("X-Melies-First") ?? 0);
       const begin = (header: MlfHeader): void => {
         renderer ??= new StageRenderer(gl, header, atlas);
-        film = { buffer: new FrameBuffer(header.fps, 1), steady: new Steady(header), first };
+        film = { buffer: new FrameBuffer(header.fps, 1), steady: new Steady(), first };
       };
       const frame = (next: LayerFrame): void => {
-        film!.buffer.push({ ...next, calm: film!.steady.dots(next) });
+        film!.buffer.push(film!.steady.frame(next));
         if (scatterTarget === 1) scatterTarget = 0;
       };
       await streamMlf(response.body, begin, frame).catch(() => undefined);

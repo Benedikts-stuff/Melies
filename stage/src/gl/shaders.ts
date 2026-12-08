@@ -473,7 +473,9 @@ void main() {
   // Scenery gets a little sparser the farther back it lies; contours are never thinned.
   float sparse = mix(1.0, mix(0.7, 0.95, dots.b), scenery);
   float keepProb = ((0.03 + 0.85 * tone * salience) * sparse + 1.35 * line) * (uPass > 1.5 ? 0.45 : 1.0);
-  bool kept = hash(id + 41.0) < keepProb;
+  // Particles fade in and out around their threshold instead of popping, so calm scenes do not twinkle.
+  float keep = smoothstep(0.0, 0.12, keepProb - hash(id + 41.0));
+  bool kept = keep > 0.0;
 
   // The lens focuses on the figures, which stand STAGE_GAP in front of their measured depth.
   float blur = 1.0 + uAperture * abs(1.0 / q.z - 1.0 / (depthOf(uFocus) * (1.0 - STAGE_GAP * uStaging)));
@@ -486,7 +488,7 @@ void main() {
   hue = clamp(grey + 1.25 * (hue - grey), 0.0, 1.0);
   vec3 tint = sceneryTint(mix(MONO_INK, mix(hue, vec3(1.0), 0.08), uColor), scenery);
   float level = (0.05 + 1.35 * pow(tone, 1.25) + 0.45 * line) / max(0.7, 0.32 * size * size) * (1.0 - 0.1 * scenery);
-  vColor = tint * level * (veil ? 0.55 : 1.0) * (1.0 - 0.5 * uScatter);
+  vColor = tint * level * keep * (veil ? 0.55 : 1.0) * (1.0 - 0.5 * uScatter);
   vGlow = 0.12 + aux.g;
 }`;
 

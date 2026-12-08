@@ -4,23 +4,24 @@ import { test } from "node:test";
 import type { LayerFrame } from "../src/mlf.ts";
 import { Steady } from "../src/steady.ts";
 
-const header = { rows: 1, cols: 2, dotsPerCell: 1, fps: 16 };
-
-/** One row of two cells: the left one is scenery, the right one a figure. */
-const frame = (scenery: number, figure: number): LayerFrame => ({
-  dots: new Uint8Array([scenery, 0, 0, figure, 0, 0]),
-  color: new Uint8Array(6),
-  aux: new Uint8Array([0, 0, 255, 0]),
+const frame = (tone: number): LayerFrame => ({
+  dots: new Uint8Array([tone, 0, 200]),
+  color: new Uint8Array([tone, tone, tone]),
+  aux: new Uint8Array([tone, 0]),
 });
 
-test("scenery holds its tone through shimmer, figures and real changes pass", () => {
-  const steady = new Steady(header);
-  const tones = (f: LayerFrame): number[] => [steady.dots(f)[0], steady.dots(f)[3]];
+test("shimmer is held, real motion passes, the input stays untouched", () => {
+  const steady = new Steady();
+  const tone = (value: number): number => steady.frame(frame(value)).dots[0];
 
-  assert.deepEqual(tones(frame(100, 100)), [100, 100]);
-  const shimmer = frame(110, 110);
-  assert.deepEqual(tones(shimmer), [100, 110]);
-  assert.equal(shimmer.dots[0], 110);
-  assert.deepEqual(tones(frame(130, 90)), [130, 90]);
-  assert.deepEqual(tones(frame(120, 90)), [130, 90]);
+  assert.equal(tone(100), 100);
+  for (const shimmer of [106, 95, 108, 93]) assert.equal(tone(shimmer), 100);
+
+  const input = frame(160);
+  const moved = steady.frame(input);
+  assert.deepEqual([moved.dots[0], moved.color[0], moved.aux[0]], [160, 160, 160]);
+  assert.equal(input.dots[0], 160);
+
+  const partly = tone(180);
+  assert.ok(partly > 160 && partly < 180, `a medium change is followed part of the way: ${partly}`);
 });
