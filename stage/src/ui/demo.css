@@ -1,0 +1,188 @@
+@font-face {
+  font-family: "MeliesMono";
+  src: url("/fonts/DejaVuSansMono.ttf");
+}
+
+:root {
+  --void: #020203;
+  --ink: #b9b3a6;
+  --dim: #5d5a55;
+  --ember: #e7a65a;
+  color-scheme: dark;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--void);
+  color: var(--ink);
+  font: 13px/1.6 "MeliesMono", ui-monospace, monospace;
+  letter-spacing: 0.06em;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+}
+
+.mark {
+  position: fixed;
+  top: 28px;
+  left: 32px;
+  color: var(--dim);
+  letter-spacing: 0.32em;
+  text-transform: lowercase;
+}
+
+.looks {
+  position: fixed;
+  top: 22px;
+  right: 24px;
+  display: flex;
+  gap: 4px;
+}
+
+.looks button {
+  padding: 6px 8px;
+  font: inherit;
+  letter-spacing: inherit;
+  color: var(--dim);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  opacity: 0.6;
+  transition: color 0.3s, opacity 0.3s;
+}
+
+.looks button:hover,
+.looks button:focus-visible,
+.looks button[aria-pressed="true"] {
+  color: var(--ink);
+  opacity: 1;
+  outline: none;
+}
+
+.narrator {
+  position: fixed;
+  inset: auto 0 5vh;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 0 24px;
+  text-align: center;
+  pointer-events: none;
+}
+
+#caption,
+#hint {
+  margin: 0;
+  min-height: 1.6em;
+  max-width: 64ch;
+  text-wrap: balance;
+}
+
+#hint {
+  color: var(--dim);
+  transition: opacity 0.8s;
+}
+
+#say {
+  width: min(64ch, 80vw);
+  height: 1.6em;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: center;
+  color: var(--ink);
+  caret-color: var(--ember);
+  background: none;
+  border: 0;
+  outline: none;
+  opacity: 0;
+  pointer-events: auto;
+  transition: opacity 0.4s;
+}
+
+#say:focus,
+#say:not(:placeholder-shown) {
+  opacity: 1;
+}
+
+#talk {
+  position: relative;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 1px solid var(--dim);
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.3s, border-color 0.3s, opacity 0.6s;
+}
+
+/* Larger hit area, and the ring that pulses while listening. */
+#talk::before,
+#talk::after {
+  content: "";
+  position: absolute;
+  inset: -14px;
+  border-radius: 50%;
+}
+
+#talk::after {
+  inset: -9px;
+  border: 1px solid var(--ember);
+  opacity: 0;
+}
+
+#talk:focus-visible {
+  border-color: var(--ink);
+  outline: none;
+}
+
+body[data-state="off"] #talk {
+  opacity: 0.3;
+}
+
+body[data-state="listening"] #talk {
+  background: var(--ember);
+  border-color: var(--ember);
+}
+
+body[data-state="listening"] #talk::after {
+  animation: ring 1.2s ease-out infinite;
+}
+
+body[data-state="thinking"] #talk {
+  border-color: var(--ink);
+  animation: breathe 1s ease-in-out infinite;
+}
+
+@keyframes ring {
+  from {
+    transform: scale(0.4);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #talk,
+  #talk::after {
+    animation: none !important;
+  }
+}

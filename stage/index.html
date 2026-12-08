@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Méliès</title>
+  </head>
+  <body data-state="off">
+    <canvas id="stage" aria-label="Living Méliès stage"></canvas>
+    <span class="mark">Méliès</span>
+    <nav class="looks" aria-label="Look">
+      <button id="particles" title="Particles (P)">particles</button>
+      <button id="ascii" title="ASCII (A)">ascii</button>
+    </nav>
+    <div class="narrator">
+      <p id="caption" aria-live="polite"></p>
+      <input id="say" type="text" placeholder=" " autocomplete="off" aria-label="Type a sentence" />
+      <button id="talk" aria-label="Hold to talk"></button>
+      <p id="hint"></p>
+    </div>
+    <script type="module" src="/src/demo.ts"></script>
+  </body>
+</html>

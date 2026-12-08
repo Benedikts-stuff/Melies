@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Méliès Lab</title>
+  </head>
+  <body>
+    <main class="cinema">
+      <canvas id="stage" aria-label="Living Méliès stage"></canvas>
+    </main>
+    <footer class="console">
+      <span class="mark">Méliès</span>
+      <nav id="clips" aria-label="Sample clips"></nav>
+      <div class="controls">
+        <label>dot <input id="dot" type="range" min="1" max="6" step="1" /></label>
+        <label>contrast <input id="contrast" type="range" min="0.6" max="3" step="0.05" /></label>
+        <label>light <input id="brightness" type="range" min="-0.4" max="0.4" step="0.01" /></label>
+        <label>lines <input id="line" type="range" min="0.05" max="0.9" step="0.01" /></label>
+        <label>depth <input id="depth" type="range" min="0" max="0.9" step="0.01" /></label>
+        <label>blur <input id="aperture" type="range" min="0" max="12" step="0.1" /></label>
+        <label>veil <input id="veil" type="range" min="0" max="0.5" step="0.01" /></label>
+        <button id="ascii" title="3D Negative-Space Contour ASCII (A)">ascii</button>
+        <button id="particles" title="3D Negative-Space Particle Dispersion (P)">particles</button>
+        <button id="dither" title="Ordered Dither look (M)">dither</button>
+        <button id="color" title="Scene colors vs. monochrome (C)">color</button>
+        <button id="noise" title="Fine noise vs. Bayer pattern (N)">noise</button>
+        <button id="bloom" title="Bloom (B)">bloom</button>
+        <button id="diorama" title="Stage edge fade (D)">diorama</button>
+        <button id="staging" title="Figures and scenery by different rules (S)">staging</button>
+      </div>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

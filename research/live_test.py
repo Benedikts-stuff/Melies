@@ -1,0 +1,331 @@
+"""Live test: speak a sentence, watch LongLive + picasscii turn it into a running film.
+
+Usage: ``uv run python research/live_test.py CHECKPOINT [--replay] [--brain claude|local|echo]``,
+then open the stage (``npm --prefix stage run dev``).
+
+The stage records the microphone while Space is held and posts the audio to ``/live/say``.
+Whisper transcribes it on the CPU, so the GPU stays with the picture, the StoryBrain turns it
+into the next shot, and the film switches to that prompt at its next block. ``/live/stream`` is
+an endless `.mlf` stream.
+``--brain claude`` needs ``ANTHROPIC_API_KEY``; ``--brain local --brain-model qwen2.5`` talks to
+an OpenAI-compatible server (``--brain-url``, default Ollama); ``echo`` films the words as spoken.
+``--replay [SCENE.npz ...]`` plays stored scenes (default: the validation folder) instead of
+loading LongLive, for working on the stage while the GPU is taken.
+"""
+
+import argparse
+import io
+import itertools
+import json
+import queue
+import threading
+import time
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import av
+import numpy as np
+import torch
+from faster_whisper import WhisperModel
+from live_probe import DATA, FPS, LIVE, MODELS, load_longlive
+from longlive_prompts import STYLE
+
+from melies.brain.director import (
+    BrainError,
+    ClaudeBrain,
+    Direction,
+    EchoBrain,
+    LocalBrain,
+    StoryBrain,
+)
+from melies.brain.state import Intent, StoryTimeline, WorldState
+from melies.picasscii import PicassciiDecoder
+from melies.picasscii.decoder import LayerSurface
+from melies.picasscii.frames import LayerFrame, header_bytes
+
+PORT = 8765
+ROWS, COLS = LIVE[0] * 4, LIVE[1] * 4
+BLOCK = 3  # latent frames LongLive denoises at once (12 frames, 0.75 s)
+SMOOTH = (0.25, 0.5, 0.25)  # blend of each frame with its neighbours, see `smooth`
+LEAD_S = 1.5  # how far the film may run ahead of real time; more is smoother, less reacts faster
+MAX_LATENTS = (
+    999  # shortcut: LongLive's position table ends at 1024 latents (4 min), then a new take
+)
+
+
+class Narration:
+    """The story so far; its last chapter is the shot of the running film."""
+
+    def __init__(self, brain: StoryBrain) -> None:
+        self.brain = brain
+        self.timeline = StoryTimeline(WorldState())
+        self.turns, self.shot, self.rewind = 0, "", False
+        self.speaking = threading.Lock()
+        self.changed = threading.Condition()
+
+    def say(self, utterance: str) -> Direction:
+        """Lets the brain decide what `utterance` means and updates the timeline."""
+        with self.speaking:
+            try:
+                direction = self.brain.direct(utterance, self.timeline, self.preview)
+            except BrainError as error:
+                print(f"brain failed, filming the words as spoken: {error}", flush=True)
+                direction = EchoBrain().direct(utterance, self.timeline)
+
+            with self.changed:
+                direction.apply(utterance, self.timeline)
+                chapters = self.timeline.chapters
+                shot = chapters[-1].visual_prompt if chapters else self.shot
+                self.cut(shot, direction.intent is not Intent.ADVANCE)
+        return direction
+
+    def preview(self, intent: Intent, shot: str) -> None:
+        """Starts the new shot while the brain is still writing the rest of its answer."""
+        if intent is not Intent.UNDO:  # an undone beat falls back to a shot only the timeline knows
+            with self.changed:
+                self.cut(shot, intent is Intent.REVISE)
+
+    def cut(self, shot: str, rewind: bool) -> None:
+        """Makes `shot` the running one; the caller holds `changed`."""
+        if shot != self.shot:
+            self.turns, self.shot, self.rewind = self.turns + 1, shot, rewind
+            self.changed.notify_all()
+
+    def prompt(self) -> tuple[int, str, bool]:
+        """Waits for the first shot, then returns ``(turns so far, prompt, rewind)``.
+
+        `rewind` says that the last turn was a REVISE or UNDO, whose rejected take the film
+        must not build on.
+        """
+        with self.changed:
+            self.changed.wait_for(lambda: bool(self.shot))
+            return self.turns, f"{self.shot} {STYLE}", self.rewind
+
+
+class Hub:
+    """Hands finished frames to every connected stage."""
+
+    def __init__(self) -> None:
+        self.stages: set[queue.Queue[bytes]] = set()
+
+    def send(self, frames: list[LayerFrame]) -> None:
+        data = b"".join(frame.to_bytes() for frame in frames)
+        for stage in list(self.stages):
+            stage.put(data)
+
+
+def film(pipeline: torch.nn.Module, narration: Narration) -> Iterator[torch.Tensor]:
+    """One endless LongLive take as blocks of ``(1, 16, BLOCK, h, w)`` latents.
+
+    The loop of LongLive's ``InteractiveCausalInferencePipeline.inference`` without a fixed
+    length: the prompt is read before every block instead of at planned frames.
+    """
+    tokens = LIVE[0] * LIVE[1] // 4  # 2x2 patches; LongLive hard-codes 1560
+    pipeline.frame_seq_length = tokens
+    shape, kind = (1, BLOCK, 16, *LIVE), {"device": "cuda", "dtype": torch.bfloat16}
+    pipeline._initialize_kv_cache(
+        1, kv_cache_size_override=pipeline.local_attn_size * tokens, **kind
+    )
+    pipeline._initialize_crossattn_cache(1, **kind)
+    pipeline.generator.model.local_attn_size = pipeline.local_attn_size
+    pipeline._set_all_modules_max_attention_size(pipeline.local_attn_size)
+    caches = {"kv_cache": pipeline.kv_cache1, "crossattn_cache": pipeline.crossattn_cache}
+
+    output = torch.zeros([1, MAX_LATENTS, 16, *LIVE], **kind)
+    steps = pipeline.denoising_step_list
+    heard, condition, opened = 0, None, 0
+    for start in range(0, MAX_LATENTS, BLOCK):
+        count, prompt, rewind = narration.prompt()
+        if count != heard:
+            heard, condition = count, pipeline.text_encoder(text_prompts=[prompt])
+            keep = min(pipeline.local_attn_size, opened)
+            if rewind and keep:
+                # shortcut: one level deep, a second UNDO in a row only switches the prompt.
+                # Real checkpoints (`Checkpoint.tail_latents`) once chapters are saved.
+                output[:, start - keep : start] = output[:, opened - keep : opened].clone()
+            opened = start
+            pipeline._recache_after_switch(output, start, condition)
+
+        at = {"conditional_dict": condition, "current_start": start * tokens, **caches}
+        noisy = torch.randn(shape, **kind)
+        for index, step in enumerate(steps):
+            timestep = torch.ones([1, BLOCK], device="cuda", dtype=torch.int64) * step
+            _, clean = pipeline.generator(noisy_image_or_video=noisy, timestep=timestep, **at)
+            if index < len(steps) - 1:
+                level = steps[index + 1] * torch.ones([BLOCK], device="cuda", dtype=torch.long)
+                flat = clean.flatten(0, 1)
+                noisy = pipeline.scheduler.add_noise(flat, torch.randn_like(flat), level)
+                noisy = noisy.unflatten(0, clean.shape[:2])
+
+        output[:, start : start + BLOCK] = clean
+        context = torch.ones_like(timestep) * pipeline.args.context_noise
+        pipeline.generator(noisy_image_or_video=clean, timestep=context, **at)
+        yield clean.permute(0, 2, 1, 3, 4).float()
+
+
+def smooth(past: torch.Tensor | None, layer: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Blends every frame of `layer` with its neighbours and returns ``(frames, new past)``.
+
+    The model moves too little inside each group of four frames and catches up at the next
+    group, which shows as a twitch four times a second. The blend is centred, so nothing trails
+    behind motion; it delays the film by one frame.
+    """
+    reach = len(SMOOTH) - 1
+    if past is None:
+        past = layer[:, :, :1].expand(-1, -1, reach, -1, -1)
+    x = torch.cat([past, layer], 2)
+    frames = x.shape[2] - reach
+    blended = sum(weight * x[:, :, i : i + frames] for i, weight in enumerate(SMOOTH))
+    return torch.as_tensor(blended), x[:, :, frames:]
+
+
+def decode(decoder: PicassciiDecoder, blocks: Iterator[torch.Tensor]) -> Iterator[list[LayerFrame]]:
+    """Turns one film's latent blocks into frames, block by block."""
+    decoder.start_stream()
+    past: dict[str, torch.Tensor] = {}
+    for block in blocks:
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            surface = decoder.stream(block)
+        layers = {}
+        for name in ("dots", "color", "aux"):
+            layers[name], past[name] = smooth(past.get(name), getattr(surface, name).float())
+        yield LayerSurface(**layers).to_frames()
+
+
+def live(
+    decoder: PicassciiDecoder, pipeline: torch.nn.Module, narration: Narration
+) -> Iterator[list[LayerFrame]]:
+    """The live film, take after take."""
+    while True:
+        yield from decode(decoder, film(pipeline, narration))
+
+
+def replay(
+    decoder: PicassciiDecoder, narration: Narration, scenes: list[Path]
+) -> Iterator[list[LayerFrame]]:
+    """Stand-in for `live`: one stored scene per sentence, played back and forth without a jump."""
+    files = scenes or sorted((DATA / "val").glob("*.npz"))
+    while True:
+        count = narration.prompt()[0]
+        with np.load(files[count % len(files)]) as shard:
+            z = torch.from_numpy(shard["z"]).float().cuda()[None]
+        blocks = (z[:, :, i : i + BLOCK] for i in range(0, z.shape[2] - BLOCK + 1, BLOCK))
+        forth = list(decode(decoder, blocks))
+        back = [chunk[::-1] for chunk in reversed(forth)]
+        for chunk in itertools.cycle(forth + back):
+            if narration.prompt()[0] != count:
+                break
+            yield chunk
+
+
+def show(chunks: Iterator[list[LayerFrame]], hub: Hub) -> None:
+    """Sends the frames to the stages, at most `LEAD_S` ahead of real time."""
+    start, sent = 0.0, 0
+    for frames in chunks:
+        hub.send(frames)
+        start = max(start, time.monotonic() - sent / FPS)  # no catching up after a stall
+        sent += len(frames)
+        time.sleep(max(0.0, sent / FPS - (time.monotonic() - start) - LEAD_S))
+        while not hub.stages:  # nobody is watching: leave the GPU alone
+            time.sleep(0.2)
+
+
+def samples(audio: bytes) -> np.ndarray:
+    """Decodes whatever the browser recorded to 16 kHz mono (faster-whisper's own reader fails
+    with the installed PyAV)."""
+    resampler = av.AudioResampler(format="flt", layout="mono", rate=16000)
+    with av.open(io.BytesIO(audio)) as container:
+        frames = [out for frame in container.decode(audio=0) for out in resampler.resample(frame)]
+    frames += resampler.resample(None)
+    return np.concatenate([frame.to_ndarray()[0] for frame in frames])
+
+
+def serve(narration: Narration, hub: Hub, whisper: WhisperModel, port: int) -> None:
+    """Runs the HTTP side: ``GET /live/stream`` (frames out), ``POST /live/say`` (speech in)."""
+
+    task = "translate" if isinstance(narration.brain, EchoBrain) else "transcribe"
+
+    def hear(audio: bytes) -> str:
+        segments, _ = whisper.transcribe(samples(audio), task=task, vad_filter=True)
+        return " ".join(segment.text.strip() for segment in segments)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path != "/live/stream":
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.end_headers()
+            frames: queue.Queue[bytes] = queue.Queue()
+            hub.stages.add(frames)
+            try:
+                self.wfile.write(header_bytes(ROWS, COLS, FPS))
+                while True:
+                    self.wfile.write(frames.get())
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                hub.stages.discard(frames)
+
+        def do_POST(self) -> None:
+            if self.path != "/live/say":
+                return self.send_error(404)
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            typed = self.headers.get("Content-Type", "").startswith("text/")
+            heard = (body.decode() if typed else hear(body)).strip()
+            answer = {"heard": heard}
+            if heard:
+                direction = narration.say(heard)
+                answer |= {"intent": direction.intent, "narration": direction.clean_narration}
+                print(f"{direction.intent}: {heard!r} -> {direction.visual_prompt!r}", flush=True)
+
+            reply = json.dumps(answer).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checkpoint", type=Path)
+    parser.add_argument("--replay", nargs="*", type=Path, metavar="SCENE",
+                        help="stored scenes instead of LongLive")  # fmt: skip
+    parser.add_argument("--whisper", default="medium", help="faster-whisper model size")
+    parser.add_argument("--brain", choices=["echo", "claude", "local"], default="echo")
+    parser.add_argument("--brain-model", help="model name for --brain claude or local")
+    parser.add_argument("--brain-url", default="http://127.0.0.1:11434/v1")
+    parser.add_argument("--port", type=int, default=PORT)
+    args = parser.parse_args()
+
+    torch.set_grad_enabled(False)
+    brain: StoryBrain = EchoBrain()
+    if args.brain == "claude":
+        brain = ClaudeBrain(args.brain_model) if args.brain_model else ClaudeBrain()
+    elif args.brain == "local":
+        if not args.brain_model:
+            parser.error("--brain local needs --brain-model, e.g. qwen2.5")
+        brain = LocalBrain(args.brain_model, args.brain_url)
+    narration, hub = Narration(brain), Hub()
+    decoder = PicassciiDecoder.from_pretrained(args.checkpoint.resolve()).cuda().eval()
+    whisper = WhisperModel(args.whisper, device="cpu", compute_type="int8", cpu_threads=8,
+                           download_root=str(MODELS / "whisper"))  # fmt: skip
+    threading.Thread(target=serve, args=(narration, hub, whisper, args.port), daemon=True).start()
+
+    if args.replay is not None:
+        chunks = replay(decoder, narration, [scene.resolve() for scene in args.replay])
+    else:
+        chunks = live(decoder, load_longlive(interactive=True), narration)
+    print(f"live test ready on port {args.port}", flush=True)
+    show(chunks, hub)
+
+
+if __name__ == "__main__":
+    main()
