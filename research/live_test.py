@@ -55,6 +55,7 @@ BLOCK = 3  # latent frames LongLive denoises at once (12 frames, 0.75 s)
 SMOOTH = (0.25, 0.5, 0.25)  # blend of each frame with its neighbours, see `smooth`
 ACTION_S = 8.0  # how long a beat is acted out before its shot comes to rest
 LEAD_S = 1.5  # how far the film may run ahead of real time; more is smoother, less reacts faster
+MAX_FILM_S = 15 * 60  # shortcut: the reel grows 400 MB a minute; later frames are not kept
 MAX_LATENTS = (
     999  # shortcut: LongLive's position table ends at 1024 latents (4 min), then a new take
 )
@@ -154,9 +155,10 @@ class Hub:
     def send(self, frames: list[LayerFrame]) -> None:
         data = b"".join(frame.to_bytes() for frame in frames)
         with self.lock:
-            self.reel.seek(0, 2)
-            self.reel.write(data)
-            self.frames += len(frames)
+            if self.frames < MAX_FILM_S * FPS:
+                self.reel.seek(0, 2)
+                self.reel.write(data)
+                self.frames += len(frames)
             for stage in self.stages:
                 stage.put(data)
 
