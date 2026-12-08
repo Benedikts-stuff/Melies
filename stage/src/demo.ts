@@ -2,6 +2,7 @@ import { FrameBuffer } from "./buffer";
 import { buildAtlas, loadFont } from "./gl/atlas";
 import { ASCII_GLYPHS, StageRenderer, type Look, type StageOptions } from "./gl/renderer";
 import { streamMlf, type LayerFrame, type MlfHeader } from "./mlf";
+import { Ambience } from "./sound";
 import { Steady } from "./steady";
 import "./ui/demo.css";
 
@@ -23,7 +24,7 @@ interface Film {
 /** The film so far, as the live server reports it. */
 interface Timeline {
   frames: number;
-  chapters: { start: number; text: string }[];
+  chapters: { start: number; text: string; mood: string }[];
 }
 
 const options: StageOptions = {
@@ -66,6 +67,7 @@ let hop: (() => void) | null = null;
 let hopping = false;
 let recording: { recorder: MediaRecorder; end: number } | null = null;
 let captioned = "";
+const ambience = new Ambience();
 let mic: MediaStream | null = null;
 let told = false;
 let scatter = 1;
@@ -75,6 +77,7 @@ let last = performance.now();
 
 function setState(state: State): void {
   document.body.dataset.state = state;
+  ambience.duck(state === "listening");
   hint.textContent = told && state === "ready" ? "" : HINTS[state === "ready" && !mic ? "mute" : state];
 }
 
@@ -114,6 +117,7 @@ function follow(at: number): void {
   document.body.dataset.view = total - at < 48 ? "live" : "past";
 
   const chapter = timeline.chapters.filter((c) => c.start <= at + 8).at(-1);
+  if (chapter?.mood) ambience.setMood(chapter.mood);
   if (chapter?.text && chapter.text !== captioned) {
     captioned = chapter.text;
     void show(chapter.text);
@@ -207,6 +211,37 @@ function visible(): Promise<void> {
     };
     document.addEventListener("visibilitychange", check);
     check();
+  });
+}
+
+/** The sound switch; the sound itself may only start with the first key press or click. */
+function bindSound(): void {
+  const button = document.querySelector<HTMLButtonElement>("#sound")!;
+  const remembered = (): string | null => {
+    try {
+      return localStorage.getItem("melies.sound");
+    } catch {
+      return null;
+    }
+  };
+  const set = (on: boolean): void => {
+    button.setAttribute("aria-pressed", String(on));
+    ambience.setMuted(!on);
+    try {
+      localStorage.setItem("melies.sound", on ? "on" : "off");
+    } catch {
+      // Private windows may refuse storage; the switch then only lasts for this visit.
+    }
+  };
+  const toggle = (): void => set(button.getAttribute("aria-pressed") !== "true");
+
+  set(remembered() !== "off");
+  button.addEventListener("click", toggle);
+  for (const gesture of ["keydown", "pointerdown"] as const) {
+    window.addEventListener(gesture, () => ambience.start(), { once: true });
+  }
+  window.addEventListener("keydown", (e) => {
+    if (e.key.toLowerCase() === "m" && !(e.target instanceof HTMLInputElement)) toggle();
   });
 }
 
@@ -336,6 +371,7 @@ async function main(): Promise<void> {
   bindNarrator();
   bindLooks();
   bindReel();
+  bindSound();
   requestAnimationFrame(tick);
   void project(atlas);
   mic = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => null);

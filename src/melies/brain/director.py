@@ -17,6 +17,7 @@ from melies.brain.state import Intent, StoryTimeline, Transition, WorldState
 
 CLAUDE_MODEL = "claude-haiku-5-5"
 MEMORY = 6
+MOODS = ("calm", "warm", "joyful", "wonder", "melancholy", "tense", "eerie", "dark")
 
 SYSTEM = """\
 You are the director of Méliès, a live cinema: a narrator tells a story aloud and a video model \
@@ -51,8 +52,9 @@ passage of time or a dream.
 
 Return the whole world after this beat: every character that has appeared, each with a short \
 fixed description of their look (age, build, hair, clothes, colors), and the current setting, \
-palette and mood. Give new characters a look when they first appear and never change an \
-established look unless the narrator asks for it.
+palette and mood. The mood also chooses the sound that plays under the scene. Give new \
+characters a look when they first appear and never change an established look unless the \
+narrator asks for it.
 """
 
 _TEXT = {"type": "string"}
@@ -74,7 +76,7 @@ SCHEMA: dict[str, Any] = {
         },
         "setting": _TEXT,
         "palette": _TEXT,
-        "mood": _TEXT,
+        "mood": {"type": "string", "enum": list(MOODS)},
     },
     "required": ["intent", "visual_prompt", "transition", "clean_narration", "characters",
                  "setting", "palette", "mood"],

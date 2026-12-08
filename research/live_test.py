@@ -65,7 +65,7 @@ class Narration:
         self.brain = brain
         self.timeline = StoryTimeline(WorldState())
         self.turns, self.shot, self.rewind = 0, "", False
-        self.captions: dict[int, str] = {}
+        self.captions: dict[int, tuple[str, str]] = {}
         self.marks: list[tuple[int, int]] = []
         self.frames: Callable[[], int] = lambda: 0
         self.speaking = threading.Lock()
@@ -85,7 +85,11 @@ class Narration:
                 chapters = self.timeline.chapters
                 shot = chapters[-1].visual_prompt if chapters else self.shot
                 self.cut(shot, direction.intent is not Intent.ADVANCE)
-                self.captions[self.turns] = chapters[-1].clean_narration if chapters else ""
+                if chapters:
+                    self.captions[self.turns] = (
+                        chapters[-1].clean_narration,
+                        chapters[-1].world.mood,
+                    )
         return direction
 
     def preview(self, intent: Intent, shot: str) -> None:
@@ -106,7 +110,10 @@ class Narration:
 
     def chapters(self) -> dict[str, object]:
         """The film so far for the stage: its length and where each chapter starts."""
-        marks = [{"start": at, "text": self.captions.get(turn, "")} for at, turn in self.marks]
+        marks = []
+        for at, turn in self.marks:
+            text, mood = self.captions.get(turn, ("", ""))
+            marks.append({"start": at, "text": text, "mood": mood})
         return {"frames": self.frames(), "chapters": marks}
 
     def prompt(self) -> tuple[int, str, bool]:

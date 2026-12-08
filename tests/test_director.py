@@ -28,7 +28,7 @@ def _answer(**changes: Any) -> dict[str, Any]:
         "characters": [{"name": "fox", "look": "small red fox, white tail tip"}],
         "setting": "snowy forest",
         "palette": "cold blue",
-        "mood": "quiet",
+        "mood": "calm",
     }
     return {**answer, **changes}
 
