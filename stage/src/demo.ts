@@ -13,10 +13,17 @@ interface Still extends LayerFrame {
 }
 
 interface Film {
-  renderer: StageRenderer;
   buffer: FrameBuffer<Still>;
   steady: Steady;
+  /** Position in the whole film of the first frame of this stream. */
+  first: number;
   shown?: [Still, Still, Look];
+}
+
+/** The film so far, as the live server reports it. */
+interface Timeline {
+  frames: number;
+  chapters: { start: number; text: string }[];
 }
 
 const options: StageOptions = {
@@ -50,7 +57,15 @@ const canvas = document.querySelector<HTMLCanvasElement>("#stage")!;
 const gl = canvas.getContext("webgl2", { antialias: false, alpha: false })!;
 const caption = document.querySelector<HTMLElement>("#caption")!;
 const hint = document.querySelector<HTMLElement>("#hint")!;
+const reel = document.querySelector<HTMLElement>("#reel")!;
+let renderer: StageRenderer | null = null;
 let film: Film | null = null;
+let timeline: Timeline = { frames: 0, chapters: [] };
+let seek: number | null = null;
+let hop: (() => void) | null = null;
+let hopping = false;
+let recording: { recorder: MediaRecorder; end: number } | null = null;
+let captioned = "";
 let mic: MediaStream | null = null;
 let told = false;
 let scatter = 1;
@@ -79,16 +94,86 @@ function tick(now: number): void {
   options.orbit = [0, 1].map((i) => options.orbit[i] + (pointer[i] + sway[i] - options.orbit[i]) * Math.min(1, dt * 3)) as [number, number];
 
   const blend = film?.buffer.advance(dt);
-  if (film && blend) {
+  if (film && renderer && blend) {
     if (blend.a !== film.shown?.[0] || blend.b !== film.shown?.[1] || options.look !== film.shown?.[2]) {
       // Glyphs flip at the slightest shimmer, particles fade smoothly: only ASCII needs the calm tone.
       const pick = (f: Still): LayerFrame => (options.look === "ascii" ? { ...f, dots: f.calm } : f);
-      film.renderer.upload(pick(blend.a), pick(blend.b));
+      renderer.upload(pick(blend.a), pick(blend.b));
       film.shown = [blend.a, blend.b, options.look];
     }
-    film.renderer.render(blend.mix, options, time, scatter);
+    renderer.render(blend.mix, options, time, scatter);
+    follow(film.first + film.buffer.consumed + blend.mix);
   }
   requestAnimationFrame(tick);
+}
+
+/** Moves the dot to `at` (in frames), shows that chapter's line of the story, ends a recording. */
+function follow(at: number): void {
+  const total = Math.max(1, timeline.frames);
+  document.querySelector<HTMLElement>("#playhead")!.style.left = `${Math.min(100, (at / total) * 100)}%`;
+  document.body.dataset.view = total - at < 48 ? "live" : "past";
+
+  const chapter = timeline.chapters.filter((c) => c.start <= at + 8).at(-1);
+  if (chapter?.text && chapter.text !== captioned) {
+    captioned = chapter.text;
+    void show(chapter.text);
+  }
+  if (recording && recording.recorder.state === "inactive" && film?.first === 0) recording.recorder.start();
+  if (recording && at >= recording.end) {
+    recording.recorder.stop();
+    recording = null;
+    setState(document.body.dataset.state as State);
+    jump(null);
+  }
+}
+
+/** Continues the film from frame `to`, or from its live end for null. */
+function jump(to: number | null): void {
+  seek = to;
+  hopping = true;
+  scatterTarget = 0.5;
+  setTimeout(() => (scatterTarget = 0), 260);
+  hop?.();
+}
+
+/** Keeps the line of chapters in step with the server and lets the viewer jump by clicking on it. */
+function bindReel(): void {
+  const chapters = document.querySelector<HTMLElement>("#chapters")!;
+  setInterval(async () => {
+    const reply = await fetch("/live/timeline").catch(() => null);
+    if (!reply?.ok) return;
+    timeline = (await reply.json()) as Timeline;
+    reel.toggleAttribute("hidden", timeline.frames === 0);
+
+    const starts = timeline.chapters.map((c) => c.start);
+    while (chapters.children.length < starts.length) chapters.append(document.createElement("i"));
+    while (chapters.children.length > starts.length) chapters.lastChild!.remove();
+    starts.forEach((start, i) => {
+      const length = (starts[i + 1] ?? timeline.frames) - start;
+      (chapters.children[i] as HTMLElement).style.flex = `${Math.max(1, length)} 0 0`;
+    });
+  }, 1000);
+
+  reel.addEventListener("pointerdown", (e) => {
+    const box = reel.getBoundingClientRect();
+    const share = (e.clientX - box.left) / box.width;
+    jump(share > 0.985 ? null : Math.max(0, Math.floor(share * timeline.frames)));
+  });
+  document.querySelector("#save")!.addEventListener("click", () => {
+    if (recording || timeline.frames < 2) return;
+    const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: "video/webm" });
+    const parts: Blob[] = [];
+    recorder.ondataavailable = (e) => parts.push(e.data);
+    recorder.onstop = () => {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob(parts, { type: "video/webm" }));
+      link.download = `melies-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.webm`;
+      link.click();
+    };
+    recording = { recorder, end: timeline.frames - 2 };
+    hint.textContent = "saving the film, it plays once from the start";
+    jump(0);
+  });
 }
 
 /** Switches between the particle and ASCII looks: the picture disperses and gathers again in the new one. */
@@ -134,12 +219,18 @@ async function project(atlas: WebGLTexture): Promise<never> {
       if (document.hidden) watching.abort();
     };
     document.addEventListener("visibilitychange", leave);
-    const response = await fetch("/live/stream", { signal: watching.signal }).catch(() => null);
+    hop = () => watching.abort();
+    const from = seek === null ? "" : `?from=${seek}`;
+    seek = null;
+    hopping = false;
+
+    const response = await fetch(`/live/stream${from}`, { signal: watching.signal }).catch(() => null);
     if (response?.ok && response.body) {
-      setState("ready");
+      if (document.body.dataset.state === "off") setState("ready");
+      const first = Number(response.headers.get("X-Melies-First") ?? 0);
       const begin = (header: MlfHeader): void => {
-        const renderer = new StageRenderer(gl, header, atlas);
-        film = { renderer, buffer: new FrameBuffer(header.fps, 1), steady: new Steady(header) };
+        renderer ??= new StageRenderer(gl, header, atlas);
+        film = { buffer: new FrameBuffer(header.fps, 1), steady: new Steady(header), first };
       };
       const frame = (next: LayerFrame): void => {
         film!.buffer.push({ ...next, calm: film!.steady.dots(next) });
@@ -148,6 +239,7 @@ async function project(atlas: WebGLTexture): Promise<never> {
       await streamMlf(response.body, begin, frame).catch(() => undefined);
     }
     document.removeEventListener("visibilitychange", leave);
+    if (hopping) continue;
     scatterTarget = 1;
     setState("off");
     if (!document.hidden) await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
@@ -184,9 +276,10 @@ async function say(body: Blob | string): Promise<void> {
     // A note to the director is not part of the story: it shows briefly and leaves the caption alone.
     hint.textContent = `${answer.intent === "undo" ? "↶" : "↻"} ${answer.heard}`;
     setTimeout(() => setState(document.body.dataset.state as State), 4000);
-  } else {
-    void show(answer.narration || answer.heard);
+  } else if (!answer.narration) {
+    void show((captioned = answer.heard));
   }
+  if (document.body.dataset.view === "past") jump(null);
 }
 
 /** Space (or the dot) held records the narrator; Enter opens a line to type instead. */
@@ -242,6 +335,7 @@ async function main(): Promise<void> {
   setState("off");
   bindNarrator();
   bindLooks();
+  bindReel();
   requestAnimationFrame(tick);
   void project(atlas);
   mic = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => null);

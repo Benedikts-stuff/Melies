@@ -20,6 +20,8 @@ export class FrameBuffer<T> {
   private readonly fps: number;
   private readonly prebuffer: number;
   private position = 0;
+  /** Frames played and dropped so far: with `mix`, where in the stream the picture is. */
+  consumed = 0;
   private idle = 0;
   private playing = false;
 
@@ -46,6 +48,7 @@ export class FrameBuffer<T> {
     }
     const played = Math.floor(this.position);
     this.queue.splice(0, played);
+    this.consumed += played;
     this.position -= played;
 
     if (!this.queue.length) return null;

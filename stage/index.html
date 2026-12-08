@@ -11,12 +11,17 @@
     <nav class="looks" aria-label="Look">
       <button id="particles" title="Particles (P)">particles</button>
       <button id="ascii" title="ASCII (A)">ascii</button>
+      <button id="save" title="Save the film as a video">save</button>
     </nav>
     <div class="narrator">
       <p id="caption" aria-live="polite"></p>
       <input id="say" type="text" placeholder=" " autocomplete="off" aria-label="Type a sentence" />
       <button id="talk" aria-label="Hold to talk"></button>
       <p id="hint"></p>
+    </div>
+    <div id="reel" role="slider" aria-label="Film" hidden>
+      <div id="chapters"></div>
+      <div id="playhead"></div>
     </div>
     <script type="module" src="/src/demo.ts"></script>
   </body>

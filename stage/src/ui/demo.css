@@ -66,9 +66,54 @@ body {
   outline: none;
 }
 
+/* The film as a thin line of chapters, with a dot where the picture is. */
+#reel {
+  position: fixed;
+  inset: auto 32px 10px;
+  height: 18px;
+  cursor: pointer;
+  opacity: 0.5;
+  transition: opacity 0.4s;
+}
+
+#reel:hover {
+  opacity: 1;
+}
+
+#reel[hidden] {
+  display: none;
+}
+
+#chapters {
+  position: absolute;
+  inset: 8px 0 auto;
+  display: flex;
+  gap: 5px;
+  height: 1px;
+}
+
+#chapters i {
+  min-width: 2px;
+  background: var(--dim);
+}
+
+#playhead {
+  position: absolute;
+  top: 5px;
+  width: 7px;
+  height: 7px;
+  margin-left: -3px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+body[data-view="live"] #playhead {
+  background: var(--ember);
+}
+
 .narrator {
   position: fixed;
-  inset: auto 0 5vh;
+  inset: auto 0 max(5vh, 44px);
   display: grid;
   justify-items: center;
   gap: 12px;

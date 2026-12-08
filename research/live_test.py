@@ -6,7 +6,9 @@ then open the stage (``npm --prefix stage run dev``).
 The stage records the microphone while Space is held and posts the audio to ``/live/say``.
 Whisper transcribes it on the CPU, so the GPU stays with the picture, the StoryBrain turns it
 into the next shot, and the film switches to that prompt at its next block. ``/live/stream`` is
-an endless `.mlf` stream.
+an endless `.mlf` stream; ``?from=N`` replays the film from frame N and then carries on live.
+The film is also written to ``$MELIES_DATA/films/live.mlf``, and ``/live/timeline`` lists its
+chapters.
 ``--brain claude`` needs ``ANTHROPIC_API_KEY``; ``--brain local --brain-model qwen2.5`` talks to
 an OpenAI-compatible server (``--brain-url``, default Ollama); ``echo`` films the words as spoken.
 ``--replay [SCENE.npz ...]`` plays stored scenes (default: the validation folder) instead of
@@ -20,9 +22,10 @@ import json
 import queue
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import av
 import numpy as np
@@ -42,10 +45,11 @@ from melies.brain.director import (
 from melies.brain.state import Intent, StoryTimeline, WorldState
 from melies.picasscii import PicassciiDecoder
 from melies.picasscii.decoder import LayerSurface
-from melies.picasscii.frames import LayerFrame, header_bytes
+from melies.picasscii.frames import BYTES_PER_CELL, LayerFrame, header_bytes
 
 PORT = 8765
 ROWS, COLS = LIVE[0] * 4, LIVE[1] * 4
+FRAME_BYTES = ROWS * COLS * BYTES_PER_CELL
 BLOCK = 3  # latent frames LongLive denoises at once (12 frames, 0.75 s)
 SMOOTH = (0.25, 0.5, 0.25)  # blend of each frame with its neighbours, see `smooth`
 LEAD_S = 1.5  # how far the film may run ahead of real time; more is smoother, less reacts faster
@@ -61,6 +65,9 @@ class Narration:
         self.brain = brain
         self.timeline = StoryTimeline(WorldState())
         self.turns, self.shot, self.rewind = 0, "", False
+        self.captions: dict[int, str] = {}
+        self.marks: list[tuple[int, int]] = []
+        self.frames: Callable[[], int] = lambda: 0
         self.speaking = threading.Lock()
         self.changed = threading.Condition()
 
@@ -78,6 +85,7 @@ class Narration:
                 chapters = self.timeline.chapters
                 shot = chapters[-1].visual_prompt if chapters else self.shot
                 self.cut(shot, direction.intent is not Intent.ADVANCE)
+                self.captions[self.turns] = chapters[-1].clean_narration if chapters else ""
         return direction
 
     def preview(self, intent: Intent, shot: str) -> None:
@@ -92,6 +100,15 @@ class Narration:
             self.turns, self.shot, self.rewind = self.turns + 1, shot, rewind
             self.changed.notify_all()
 
+    def filmed(self, turn: int) -> None:
+        """Notes that the film has just started on the shot of `turn`."""
+        self.marks.append((self.frames(), turn))
+
+    def chapters(self) -> dict[str, object]:
+        """The film so far for the stage: its length and where each chapter starts."""
+        marks = [{"start": at, "text": self.captions.get(turn, "")} for at, turn in self.marks]
+        return {"frames": self.frames(), "chapters": marks}
+
     def prompt(self) -> tuple[int, str, bool]:
         """Waits for the first shot, then returns ``(turns so far, prompt, rewind)``.
 
@@ -104,15 +121,39 @@ class Narration:
 
 
 class Hub:
-    """Hands finished frames to every connected stage."""
+    """Hands finished frames to every connected stage and keeps the whole film on disk."""
 
-    def __init__(self) -> None:
+    def __init__(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.reel = path.open("w+b")  # shortcut: one film, 400 MB a minute, replaced on restart
+        self.reel.write(header_bytes(ROWS, COLS, FPS))
+        self.head = self.reel.tell()
+        self.frames = 0
         self.stages: set[queue.Queue[bytes]] = set()
+        self.lock = threading.Lock()
 
     def send(self, frames: list[LayerFrame]) -> None:
         data = b"".join(frame.to_bytes() for frame in frames)
-        for stage in list(self.stages):
-            stage.put(data)
+        with self.lock:
+            self.reel.seek(0, 2)
+            self.reel.write(data)
+            self.frames += len(frames)
+            for stage in self.stages:
+                stage.put(data)
+
+    def join(self, stage: queue.Queue[bytes], at: int) -> tuple[int, bytes]:
+        """Next piece for a stage that watches from frame `at`: ``(frames, data)``.
+
+        At the end of the film (or for ``at < 0``) the stage joins the live audience instead
+        and gets ``(-frames so far, b"")``.
+        """
+        with self.lock:
+            if not 0 <= at < self.frames:
+                self.stages.add(stage)
+                return -self.frames, b""
+            count = min(4 * BLOCK, self.frames - at)
+            self.reel.seek(self.head + at * FRAME_BYTES)
+            return count, self.reel.read(count * FRAME_BYTES)
 
 
 def film(pipeline: torch.nn.Module, narration: Narration) -> Iterator[torch.Tensor]:
@@ -138,6 +179,7 @@ def film(pipeline: torch.nn.Module, narration: Narration) -> Iterator[torch.Tens
     for start in range(0, MAX_LATENTS, BLOCK):
         count, prompt, rewind = narration.prompt()
         if count != heard:
+            narration.filmed(count)
             heard, condition = count, pipeline.text_encoder(text_prompts=[prompt])
             keep = min(pipeline.local_attn_size, opened)
             if rewind and keep:
@@ -208,6 +250,7 @@ def replay(
     files = scenes or sorted((DATA / "val").glob("*.npz"))
     while True:
         count = narration.prompt()[0]
+        narration.filmed(count)
         with np.load(files[count % len(files)]) as shard:
             z = torch.from_numpy(shard["z"]).float().cuda()[None]
         blocks = (z[:, :, i : i + BLOCK] for i in range(0, z.shape[2] - BLOCK + 1, BLOCK))
@@ -252,15 +295,27 @@ def serve(narration: Narration, hub: Hub, whisper: WhisperModel, port: int) -> N
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            if self.path != "/live/stream":
+            url = urlsplit(self.path)
+            if url.path == "/live/timeline":
+                return self.reply(narration.chapters())
+            if url.path != "/live/stream":
                 return self.send_error(404)
+
+            at = int(parse_qs(url.query).get("from", ["-1"])[0])
+            frames: queue.Queue[bytes] = queue.Queue()
+            count, data = hub.join(frames, at)
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("X-Melies-First", str(at if count > 0 else -count))
             self.end_headers()
-            frames: queue.Queue[bytes] = queue.Queue()
-            hub.stages.add(frames)
             try:
                 self.wfile.write(header_bytes(ROWS, COLS, FPS))
+                start, sent = time.monotonic(), 0
+                while count > 0:  # the recorded film, no faster than it plays
+                    self.wfile.write(data)
+                    at, sent = at + count, sent + count
+                    time.sleep(max(0.0, sent / FPS - (time.monotonic() - start) - LEAD_S))
+                    count, data = hub.join(frames, at)
                 while True:
                     self.wfile.write(frames.get())
             except (BrokenPipeError, ConnectionResetError):
@@ -268,24 +323,26 @@ def serve(narration: Narration, hub: Hub, whisper: WhisperModel, port: int) -> N
             finally:
                 hub.stages.discard(frames)
 
+        def reply(self, answer: dict[str, object]) -> None:
+            body = json.dumps(answer).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self) -> None:
             if self.path != "/live/say":
                 return self.send_error(404)
             body = self.rfile.read(int(self.headers["Content-Length"]))
             typed = self.headers.get("Content-Type", "").startswith("text/")
             heard = (body.decode() if typed else hear(body)).strip()
-            answer = {"heard": heard}
+            answer: dict[str, object] = {"heard": heard}
             if heard:
                 direction = narration.say(heard)
                 answer |= {"intent": direction.intent, "narration": direction.clean_narration}
                 print(f"{direction.intent}: {heard!r} -> {direction.visual_prompt!r}", flush=True)
-
-            reply = json.dumps(answer).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(reply)))
-            self.end_headers()
-            self.wfile.write(reply)
+            self.reply(answer)
 
         def log_message(self, format: str, *args: object) -> None:
             pass
@@ -313,7 +370,8 @@ def main() -> None:
         if not args.brain_model:
             parser.error("--brain local needs --brain-model, e.g. qwen2.5")
         brain = LocalBrain(args.brain_model, args.brain_url)
-    narration, hub = Narration(brain), Hub()
+    narration, hub = Narration(brain), Hub(DATA / "films" / "live.mlf")
+    narration.frames = lambda: hub.frames
     decoder = PicassciiDecoder.from_pretrained(args.checkpoint.resolve()).cuda().eval()
     whisper = WhisperModel(args.whisper, device="cpu", compute_type="int8", cpu_threads=8,
                            download_root=str(MODELS / "whisper"))  # fmt: skip
