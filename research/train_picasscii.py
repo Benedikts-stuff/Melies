@@ -31,7 +31,7 @@ from melies.picasscii.frames import write_mlf
 
 DATA = Path(os.environ.get("MELIES_DATA", "/mnt/mimo/melies-data"))
 FPS = 16.0
-LAMBDA = {"tone": 1.0, "depth": 2.0, "line": 1.0, "edges": 1.0, "color": 1.0, "aux": 1.5,
+LAMBDA = {"tone": 1.0, "depth": 2.0, "line": 1.5, "edges": 2.0, "color": 1.0, "aux": 1.5,
           "flicker": 1.0}  # fmt: skip
 TONE, LINE, DEPTH = 0, 1, 2
 FLICKER_ALPHA = 1.0

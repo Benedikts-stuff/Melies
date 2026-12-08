@@ -11,8 +11,9 @@ The film is also written to ``$MELIES_DATA/films/live.mlf``, and ``/live/timelin
 chapters.
 ``--brain claude`` needs ``ANTHROPIC_API_KEY``; ``--brain local --brain-model qwen2.5`` talks to
 an OpenAI-compatible server (``--brain-url``, default Ollama); ``echo`` films the words as spoken.
-``--replay [SCENE.npz ...]`` plays stored scenes (default: the validation folder) instead of
-loading LongLive, for working on the stage while the GPU is taken.
+``--replay [SCENE ...]`` plays stored scenes (``.npz`` shards, default: the validation folder)
+or recorded films (``.mlf``) instead of loading LongLive, for working on the stage while the GPU
+is taken.
 """
 
 import argparse
@@ -45,13 +46,14 @@ from melies.brain.director import (
 from melies.brain.state import Intent, StoryTimeline, WorldState
 from melies.picasscii import PicassciiDecoder
 from melies.picasscii.decoder import LayerSurface
-from melies.picasscii.frames import BYTES_PER_CELL, LayerFrame, header_bytes
+from melies.picasscii.frames import BYTES_PER_CELL, LayerFrame, header_bytes, read_mlf
 
 PORT = 8765
 ROWS, COLS = LIVE[0] * 4, LIVE[1] * 4
 FRAME_BYTES = ROWS * COLS * BYTES_PER_CELL
 BLOCK = 3  # latent frames LongLive denoises at once (12 frames, 0.75 s)
 SMOOTH = (0.25, 0.5, 0.25)  # blend of each frame with its neighbours, see `smooth`
+ACTION_S = 8.0  # how long a beat is acted out before its shot comes to rest
 LEAD_S = 1.5  # how far the film may run ahead of real time; more is smoother, less reacts faster
 MAX_LATENTS = (
     999  # shortcut: LongLive's position table ends at 1024 latents (4 min), then a new take
@@ -65,7 +67,8 @@ class Narration:
         self.brain = brain
         self.timeline = StoryTimeline(WorldState())
         self.turns, self.shot, self.rewind = 0, "", False
-        self.captions: dict[int, tuple[str, str]] = {}
+        self.beats, self.rest, self.cut_at = 0, "", 0
+        self.captions: dict[int, tuple[str, str, bool]] = {}
         self.marks: list[tuple[int, int]] = []
         self.frames: Callable[[], int] = lambda: 0
         self.speaking = threading.Lock()
@@ -85,45 +88,54 @@ class Narration:
                 chapters = self.timeline.chapters
                 shot = chapters[-1].visual_prompt if chapters else self.shot
                 self.cut(shot, direction.intent is not Intent.ADVANCE)
+                self.beats += 1
+                self.rest = "" if direction.intent is Intent.UNDO else direction.rest_prompt
                 if chapters:
-                    self.captions[self.turns] = (
-                        chapters[-1].clean_narration,
-                        chapters[-1].world.mood,
-                    )
+                    last = chapters[-1]
+                    self.captions[self.turns] = last.clean_narration, last.world.mood, False
         return direction
 
     def preview(self, intent: Intent, shot: str) -> None:
         """Starts the new shot while the brain is still writing the rest of its answer."""
         if intent is not Intent.UNDO:  # an undone beat falls back to a shot only the timeline knows
             with self.changed:
+                self.rest = ""
                 self.cut(shot, intent is Intent.REVISE)
 
     def cut(self, shot: str, rewind: bool) -> None:
         """Makes `shot` the running one; the caller holds `changed`."""
         if shot != self.shot:
             self.turns, self.shot, self.rewind = self.turns + 1, shot, rewind
+            self.cut_at = self.frames()
             self.changed.notify_all()
 
     def filmed(self, turn: int) -> None:
         """Notes that the film has just started on the shot of `turn`."""
-        self.marks.append((self.frames(), turn))
+        if not self.marks or self.marks[-1][1] != turn:  # a new take films the same shot again
+            self.marks.append((self.frames(), turn))
 
     def chapters(self) -> dict[str, object]:
         """The film so far for the stage: its length and where each chapter starts."""
         marks = []
         for at, turn in self.marks:
-            text, mood = self.captions.get(turn, ("", ""))
-            marks.append({"start": at, "text": text, "mood": mood})
+            text, mood, rest = self.captions.get(turn, ("", "", False))
+            marks.append({"start": at, "text": text, "mood": mood, "rest": rest})
         return {"frames": self.frames(), "chapters": marks}
 
     def prompt(self) -> tuple[int, str, bool]:
         """Waits for the first shot, then returns ``(turns so far, prompt, rewind)``.
 
         `rewind` says that the last turn was a REVISE or UNDO, whose rejected take the film
-        must not build on.
+        must not build on. Once a beat has been acted out for `ACTION_S`, the shot changes to
+        its resting version (silence is calm ambient life, not a loop of the action).
         """
         with self.changed:
             self.changed.wait_for(lambda: bool(self.shot))
+            if self.rest and self.frames() - self.cut_at >= ACTION_S * FPS:
+                text, mood, _ = self.captions.get(self.turns, ("", "", False))
+                self.cut(self.rest, False)
+                self.captions[self.turns] = text, mood, True
+                self.rest = ""
             return self.turns, f"{self.shot} {STYLE}", self.rewind
 
 
@@ -256,15 +268,22 @@ def replay(
     """Stand-in for `live`: one stored scene per sentence, played back and forth without a jump."""
     files = scenes or sorted((DATA / "val").glob("*.npz"))
     while True:
-        count = narration.prompt()[0]
-        narration.filmed(count)
-        with np.load(files[count % len(files)]) as shard:
-            z = torch.from_numpy(shard["z"]).float().cuda()[None]
-        blocks = (z[:, :, i : i + BLOCK] for i in range(0, z.shape[2] - BLOCK + 1, BLOCK))
-        forth = list(decode(decoder, blocks))
-        back = [chunk[::-1] for chunk in reversed(forth)]
+        turn, beat = narration.prompt()[0], narration.beats
+        narration.filmed(turn)
+        scene = files[beat % len(files)]
+        if scene.suffix == ".mlf":  # a recorded film simply runs again from its start
+            recorded = list(read_mlf(scene)[1])
+            forth = [recorded[i : i + 4 * BLOCK] for i in range(0, len(recorded), 4 * BLOCK)]
+            back = []
+        else:
+            with np.load(scene) as shard:
+                z = torch.from_numpy(shard["z"]).float().cuda()[None]
+            blocks = (z[:, :, i : i + BLOCK] for i in range(0, z.shape[2] - BLOCK + 1, BLOCK))
+            forth = list(decode(decoder, blocks))
+            back = [chunk[::-1] for chunk in reversed(forth)]
         for chunk in itertools.cycle(forth + back):
-            if narration.prompt()[0] != count:
+            narration.filmed(narration.prompt()[0])
+            if narration.beats != beat:
                 break
             yield chunk
 

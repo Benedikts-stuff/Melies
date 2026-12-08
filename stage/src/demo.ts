@@ -24,7 +24,7 @@ interface Film {
 /** The film so far, as the live server reports it. */
 interface Timeline {
   frames: number;
-  chapters: { start: number; text: string; mood: string }[];
+  chapters: { start: number; text: string; mood: string; rest: boolean }[];
 }
 
 const options: StageOptions = {
@@ -40,8 +40,8 @@ const options: StageOptions = {
   orbit: [0, 0],
   aperture: 3.5,
   veil: 0.1,
-  diorama: 1,
-  floating: 0.68,
+  diorama: 0.5,
+  floating: 0.76,
   staging: 1,
 };
 
@@ -67,6 +67,7 @@ let hop: (() => void) | null = null;
 let hopping = false;
 let recording: { recorder: MediaRecorder; end: number } | null = null;
 let captioned = "";
+let waiting = 0;
 const ambience = new Ambience();
 let mic: MediaStream | null = null;
 let told = false;
@@ -93,8 +94,7 @@ function tick(now: number): void {
   last = now;
   scatter += (scatterTarget - scatter) * Math.min(1, dt * (scatterTarget > scatter ? 6 : 1.8));
 
-  const sway = [0.1 * Math.sin(time * 0.23), 0.04 * Math.cos(time * 0.17)];
-  options.orbit = [0, 1].map((i) => options.orbit[i] + (pointer[i] + sway[i] - options.orbit[i]) * Math.min(1, dt * 3)) as [number, number];
+  options.orbit = [0, 1].map((i) => options.orbit[i] + (pointer[i] - options.orbit[i]) * Math.min(1, dt * 3)) as [number, number];
 
   const blend = film?.buffer.advance(dt);
   if (film && renderer && blend) {
@@ -118,6 +118,8 @@ function follow(at: number): void {
 
   const chapter = timeline.chapters.filter((c) => c.start <= at + 8).at(-1);
   if (chapter?.mood) ambience.setMood(chapter.mood);
+  // The act is over and the scene only rests: the dot invites the next sentence.
+  document.body.dataset.resting = String(Boolean(chapter?.rest) && document.body.dataset.view === "live");
   if (chapter?.text && chapter.text !== captioned) {
     captioned = chapter.text;
     void show(chapter.text);
@@ -154,7 +156,9 @@ function bindReel(): void {
     while (chapters.children.length > starts.length) chapters.lastChild!.remove();
     starts.forEach((start, i) => {
       const length = (starts[i + 1] ?? timeline.frames) - start;
-      (chapters.children[i] as HTMLElement).style.flex = `${Math.max(1, length)} 0 0`;
+      const part = chapters.children[i] as HTMLElement;
+      part.style.flex = `${Math.max(1, length)} 0 0`;
+      part.classList.toggle("rest", timeline.chapters[i].rest);
     });
   }, 1000);
 
@@ -298,11 +302,14 @@ interface Heard {
 
 /** Sends speech or text to the live server; the picture answers what was understood with a short ripple. */
 async function say(body: Blob | string): Promise<void> {
+  // Sentences may follow each other at once: the server works through them in order.
+  waiting += 1;
   setState("thinking");
   const reply = await fetch("/live/say", { method: "POST", body }).catch(() => null);
   const answer = reply?.ok ? ((await reply.json()) as Heard) : null;
   told ||= Boolean(answer?.heard);
-  setState("ready");
+  waiting -= 1;
+  if (document.body.dataset.state === "thinking" && waiting === 0) setState("ready");
   if (!answer?.heard) return;
 
   scatterTarget = 0.18;
@@ -324,7 +331,7 @@ function bindNarrator(): void {
   let recorder: MediaRecorder | null = null;
 
   const start = (): void => {
-    if (recorder || !mic || document.body.dataset.state !== "ready") return;
+    if (recorder || !mic || document.body.dataset.state === "off") return;
     const chunks: Blob[] = [];
     const next = new MediaRecorder(mic);
     next.ondataavailable = (e) => chunks.push(e.data);
@@ -334,6 +341,7 @@ function bindNarrator(): void {
     setState("listening");
   };
   const stop = (): void => {
+    if (recorder && waiting === 0) setState("ready");
     recorder?.stop();
     recorder = null;
   };
@@ -363,9 +371,22 @@ async function main(): Promise<void> {
   const atlas = buildAtlas(gl, ASCII_GLYPHS, await loadFont("/fonts/DejaVuSansMono.ttf"));
   fitCanvas();
   window.addEventListener("resize", fitCanvas);
-  window.addEventListener("pointermove", (e) => {
-    pointer = [(e.clientX / window.innerWidth - 0.5) * 0.5, (e.clientY / window.innerHeight - 0.5) * -0.25];
+  // The camera only swings around the scene while the left button is held on the picture.
+  let grip: [number, number] | null = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    grip = [e.clientX, e.clientY];
+    canvas.setPointerCapture(e.pointerId);
   });
+  canvas.addEventListener("pointermove", (e) => {
+    if (grip) pointer = [((e.clientX - grip[0]) / window.innerWidth) * 0.9, ((e.clientY - grip[1]) / window.innerHeight) * -0.5];
+  });
+  for (const release of ["pointerup", "pointercancel"] as const) {
+    canvas.addEventListener(release, () => {
+      grip = null;
+      pointer = [0, 0];
+    });
+  }
 
   setState("off");
   bindNarrator();

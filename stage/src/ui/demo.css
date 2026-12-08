@@ -27,6 +27,11 @@ body {
   inset: 0;
   width: 100vw;
   height: 100vh;
+  cursor: grab;
+}
+
+#stage:active {
+  cursor: grabbing;
 }
 
 .mark {
@@ -95,6 +100,12 @@ body {
 #chapters i {
   min-width: 2px;
   background: var(--dim);
+}
+
+/* The calm tail of a chapter, after its action: dotted, and joined to the action before it. */
+#chapters i.rest {
+  margin-left: -5px;
+  background: repeating-linear-gradient(90deg, var(--dim) 0 2px, transparent 2px 7px);
 }
 
 #playhead {
@@ -188,6 +199,11 @@ body[data-view="live"] #playhead {
 #talk:focus-visible {
   border-color: var(--ink);
   outline: none;
+}
+
+body[data-state="ready"][data-resting="true"] #talk {
+  border-color: var(--ember);
+  animation: breathe 2.4s ease-in-out infinite;
 }
 
 body[data-state="off"] #talk {

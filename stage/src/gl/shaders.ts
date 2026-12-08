@@ -80,9 +80,9 @@ uniform float uFloat;
 
 // 1 inside the picture, falling to 0 towards a rounded, slowly breathing rim.
 float inside(vec2 uv, float t) {
-  vec2 q = abs(uv - 0.5) * 2.0;
-  float d = pow(pow(q.x, 4.0) + pow(q.y, 4.0), 0.25) + 0.06 * stream(uv * 3.0, t);
-  return 1.0 - uFloat * smoothstep(0.62, 1.02, d);
+  vec2 q = abs(uv - 0.5) * vec2(2.0, 1.84);
+  float d = pow(pow(q.x, 4.0) + pow(q.y, 4.0), 0.25) + 0.05 * stream(uv * 3.0, t);
+  return 1.0 - uFloat * smoothstep(0.84, 1.03, d);
 }
 
 // Rim particles thin out and drift outward, so the picture has no edge to see.
@@ -124,6 +124,19 @@ vec3 sceneryTint(vec3 tint, float scenery) {
 }
 
 const float STAGE_GAP = 0.18;
+
+vec3 layersAt(vec2 at) {
+  return mix(textureLod(uDotsA, at, 0.0).rgb, textureLod(uDotsB, at, 0.0).rgb, uMix);
+}
+
+// Contours the line layer misses: where tone or depth changes sharply between neighbouring dots.
+// They keep figures and scenery readable where the model draws no line.
+float contour(vec2 at) {
+  vec2 t = 1.5 / vec2(textureSize(uDotsA, 0));
+  vec3 dx = layersAt(at + vec2(t.x, 0.0)) - layersAt(at - vec2(t.x, 0.0));
+  vec3 dy = layersAt(at + vec2(0.0, t.y)) - layersAt(at - vec2(0.0, t.y));
+  return smoothstep(0.05, 0.22, length(vec2(dx.r, dy.r)) + 2.0 * length(vec2(dx.b, dy.b)));
+}
 `;
 
 export const ASCII_VS = `#version 300 es
@@ -218,7 +231,7 @@ void main() {
   vec3 u = dotsAt(src - vec2(0.0, stepUv.y));
   vec3 d = dotsAt(src + vec2(0.0, stepUv.y));
 
-  float line = max(c.g, 0.65 * max(max(l.g, r.g), max(u.g, d.g)));
+  float line = max(max(c.g, 0.65 * max(max(l.g, r.g), max(u.g, d.g))), 0.16 * contour(src));
   float near = c.b;
   vec2 aux = mix(textureLod(uAuxA, src, 0.0).rg, textureLod(uAuxB, src, 0.0).rg, uMix);
   vec3 base = mix(textureLod(uColorA, src, 0.0).rgb, textureLod(uColorB, src, 0.0).rgb, uMix) + 0.03;
@@ -236,11 +249,11 @@ void main() {
   // Dark shadows & dim flat walls become clean Negative Space; actors & contours always stay readable.
   float voidCut = mix(0.24, 0.11, max(actor, near * 0.6));
 
-  // Scenery thins out with distance (every other cell, then one in four); contours and lights stay.
+  // Far scenery is drawn on every other cell, so it is less present; contours and lights stay.
   float entity = entityOf(actor, near);
   float scenery = uStaging * (1.0 - entity);
   ivec2 cell = ivec2(id);
-  bool skipped = near > 0.35 ? (cell.x + cell.y) % 2 != 0 : (cell.x % 2 != 0 || cell.y % 2 != 0);
+  bool skipped = near < 0.35 && (cell.x + cell.y) % 2 != 0;
   bool thinned = scenery > 0.5 && skipped && line < lineCut && glow < 0.25;
   bool moat = uPass < 0.5 && inMoat(entity, uv, 1.0 / uCellGrid);
 
@@ -295,7 +308,7 @@ void main() {
   hue = clamp(grey + 1.32 * (hue - grey), 0.0, 1.0);
   vec3 tint = sceneryTint(mix(MONO_INK, mix(hue, vec3(1.0), 0.14), uColor), scenery);
 
-  float inkLevel = clamp(0.28 + 1.05 * tone + strokeBoost + 0.4 * glow, 0.0, 1.3) * (1.0 - 0.15 * scenery);
+  float inkLevel = clamp(0.28 + 1.05 * tone + strokeBoost + 0.4 * glow, 0.0, 1.3) * (1.0 - 0.1 * scenery);
   float bodyLevel = (0.10 + 0.16 * actor) * tone;
   vGlyph = glyph;
   vInk = tint * inkLevel * focus * (1.0 - 0.45 * uScatter);
@@ -423,6 +436,7 @@ void main() {
   bool veil = uPass < 0.5 && hash(id + 73.0) < uVeil * 0.45;
   float near = veil ? dotsAt(uv, 3.0).b : dots.b;
 
+  float line = max(dots.g, 0.35 * contour(src));
   float backdrop = (1.0 - dots.b) * (1.0 - aux.r);
   float tone = clamp((dots.r - 0.5) * uContrast + 0.5 + uBrightness, 0.0, 1.0);
   tone *= (1.0 - uDepth * backdrop) * stageFocus(uv);
@@ -455,15 +469,15 @@ void main() {
   }
 
   // Negative-space particle budget: sparse on flat backdrops, dense on contours, actors & lights.
-  float salience = mix(0.22, 1.0, max(aux.r, max(smoothstep(uLine * 0.6, uLine * 1.6, dots.g), aux.g)));
-  // Scenery gets sparser the farther back it lies; contours (dots.g) are never thinned.
-  float sparse = mix(1.0, mix(0.45, 0.9, dots.b), scenery);
-  float keepProb = ((0.03 + 0.85 * tone * salience) * sparse + 1.35 * dots.g) * (uPass > 1.5 ? 0.45 : 1.0);
+  float salience = mix(0.22, 1.0, max(aux.r, max(smoothstep(uLine * 0.6, uLine * 1.6, line), aux.g)));
+  // Scenery gets a little sparser the farther back it lies; contours are never thinned.
+  float sparse = mix(1.0, mix(0.7, 0.95, dots.b), scenery);
+  float keepProb = ((0.03 + 0.85 * tone * salience) * sparse + 1.35 * line) * (uPass > 1.5 ? 0.45 : 1.0);
   bool kept = hash(id + 41.0) < keepProb;
 
   // The lens focuses on the figures, which stand STAGE_GAP in front of their measured depth.
   float blur = 1.0 + uAperture * abs(1.0 / q.z - 1.0 / (depthOf(uFocus) * (1.0 - STAGE_GAP * uStaging)));
-  float size = (0.75 + 1.25 * tone + 0.9 * dots.g) * perspective * blur;
+  float size = (0.75 + 1.25 * tone + 0.9 * line) * perspective * blur;
   gl_Position = kept ? vec4(ndc.x, -ndc.y, ndcZ, 1.0) : OFFSCREEN;
   gl_PointSize = uPointPx * size;
 
@@ -471,7 +485,7 @@ void main() {
   float grey = dot(hue, vec3(1.0 / 3.0));
   hue = clamp(grey + 1.25 * (hue - grey), 0.0, 1.0);
   vec3 tint = sceneryTint(mix(MONO_INK, mix(hue, vec3(1.0), 0.08), uColor), scenery);
-  float level = (0.05 + 1.35 * pow(tone, 1.25)) / max(0.7, 0.32 * size * size) * (1.0 - 0.15 * scenery);
+  float level = (0.05 + 1.35 * pow(tone, 1.25) + 0.45 * line) / max(0.7, 0.32 * size * size) * (1.0 - 0.1 * scenery);
   vColor = tint * level * (veil ? 0.55 : 1.0) * (1.0 - 0.5 * uScatter);
   vGlow = 0.12 + aux.g;
 }`;

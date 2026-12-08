@@ -23,6 +23,7 @@ def _answer(**changes: Any) -> dict[str, Any]:
     answer = {
         "intent": "advance",
         "visual_prompt": "A red fox runs through deep snow, the camera tracks alongside.",
+        "rest_prompt": "A red fox stands still in deep snow, its breath steaming.",
         "transition": "continuous",
         "clean_narration": "Ein Fuchs läuft durch den Schnee.",
         "characters": [{"name": "fox", "look": "small red fox, white tail tip"}],
@@ -122,6 +123,7 @@ def test_claude_brain_streams_and_shows_the_shot_before_the_answer_ends() -> Non
 
     assert seen == [(Intent.ADVANCE, 'A fox says "hi" in the snow.', 1)]
     assert direction.clean_narration == "Ein Fuchs läuft durch den Schnee."
+    assert direction.rest_prompt == "A red fox stands still in deep snow, its breath steaming."
     assert calls[0]["model"] == CLAUDE_MODEL
     assert calls[0]["system"] == SYSTEM
     assert calls[0]["output_config"]["format"] == {"type": "json_schema", "schema": SCHEMA}

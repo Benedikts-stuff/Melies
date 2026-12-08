@@ -43,6 +43,12 @@ moves. Describe only what a camera can see: no dialogue, sound, written text or 
 Do not name an art style, one is added afterwards. For "revise", rewrite the current shot with \
 the change applied. For "undo", repeat the current shot.
 
+Write `rest_prompt`: the same shot a few seconds later, when what the narrator described has \
+happened and the scene has come to rest. Say where everyone and everything now is, staying \
+there with only small living motion such as breathing, hair or cloth in the wind, flickering \
+light, and a camera that holds still. The film stays on this shot until the narrator goes on, \
+so nothing new may happen in it.
+
 Write `clean_narration`: the narrator's words as one polished sentence of the story, in the \
 language the narrator speaks. For "revise" and "undo" leave it empty.
 
@@ -63,6 +69,7 @@ SCHEMA: dict[str, Any] = {
     "properties": {
         "intent": {"type": "string", "enum": [intent.value for intent in Intent]},
         "visual_prompt": _TEXT,
+        "rest_prompt": _TEXT,
         "transition": {"type": "string", "enum": [cut.value for cut in Transition]},
         "clean_narration": _TEXT,
         "characters": {
@@ -78,8 +85,8 @@ SCHEMA: dict[str, Any] = {
         "palette": _TEXT,
         "mood": {"type": "string", "enum": list(MOODS)},
     },
-    "required": ["intent", "visual_prompt", "transition", "clean_narration", "characters",
-                 "setting", "palette", "mood"],
+    "required": ["intent", "visual_prompt", "rest_prompt", "transition", "clean_narration",
+                 "characters", "setting", "palette", "mood"],
     "additionalProperties": False,
 }  # fmt: skip
 
@@ -105,6 +112,8 @@ class Direction:
     visual_prompt: str
     transition: Transition
     world: WorldState
+    rest_prompt: str = ""
+    """The shot once its action is over: what the film holds while the narrator is silent."""
 
     def apply(self, utterance: str, timeline: StoryTimeline) -> None:
         """Carries the decision out on `timeline`; REVISE and UNDO never add narration."""
@@ -173,6 +182,7 @@ class StoryBrain:
                     palette=answer["palette"],
                     mood=answer["mood"],
                 ),
+                rest_prompt=str(answer.get("rest_prompt", "")),
             )
         except (KeyError, TypeError, ValueError) as error:
             raise BrainError(f"unusable answer: {error!r}") from error
