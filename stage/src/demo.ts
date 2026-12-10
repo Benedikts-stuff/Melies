@@ -252,12 +252,19 @@ async function project(atlas: WebGLTexture): Promise<never> {
   }
 }
 
+/** Fades the caption's lower edge while it holds more lines than it shows. */
+function fade(): void {
+  caption.dataset.more = String(caption.scrollTop + caption.clientHeight < caption.scrollHeight - 2);
+}
+
 /** Swaps the caption for the new line of the story. */
 async function show(text: string): Promise<void> {
   const soft = { opacity: 0, filter: "blur(6px)", transform: "translateY(6px)" };
   const clear = { opacity: 1, filter: "blur(0)", transform: "none" };
   await caption.animate([clear, soft], { duration: 250, fill: "forwards" }).finished;
   caption.textContent = text;
+  caption.scrollTop = 0;
+  fade();
   caption.animate([soft, clear], { duration: 700, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)", fill: "forwards" });
 }
 
@@ -366,6 +373,7 @@ async function main(): Promise<void> {
   const atlas = buildAtlas(gl, ASCII_GLYPHS, await loadFont("/fonts/DejaVuSansMono.ttf"));
   fitCanvas();
   window.addEventListener("resize", fitCanvas);
+  caption.addEventListener("scroll", fade);
   // The camera only swings around the scene while the left button is held on the picture.
   let grip: [number, number] | null = null;
   canvas.addEventListener("pointerdown", (e) => {

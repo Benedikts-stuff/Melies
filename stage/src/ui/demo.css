@@ -141,12 +141,21 @@ body[data-view="live"] #playhead {
   text-wrap: balance;
 }
 
-/* A passage that was read aloud is shown by its first three lines. */
+/* A passage that was read aloud shows three lines; with the pointer on it the rest scrolls into view. */
 #caption {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
+  max-height: 4.8em;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  pointer-events: auto;
+}
+
+#caption::-webkit-scrollbar {
+  display: none;
+}
+
+#caption[data-more="true"] {
+  mask-image: linear-gradient(#000 50%, transparent);
 }
 
 #hint {
