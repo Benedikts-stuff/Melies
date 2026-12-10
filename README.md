@@ -87,13 +87,33 @@ Because the look is a shader and not part of the model, it can change without re
 Measured on an RTX 3090 with a Ryzen 9 5950X:
 
 - The film runs at 16 frames a second, 208 × 120 cells, and uses about 20 GB of graphics memory.
-- A new picture appears four to six seconds after a sentence ends: about one second for Whisper
-  `small`, one to two for the director, one and a half for the video model to switch.
 - The video model frames people as it likes. In about half of the takes a head touches or leaves
   the top of the picture, and no wording of the prompt changed that.
 - A running take keeps its figures and its place. A new character or a new place needs a cut, which
   the director makes, and a cut can change how a character looks.
 - picasscii was trained on LongLive's own, mostly anime-like pictures at one resolution.
+
+## Latency
+
+From the end of a sentence to its first frame on the stage, on the same machine. Each step was
+timed on its own; together they come to about three and a half to four and a half seconds.
+
+| Step | Time | |
+| --- | --- | --- |
+| Speech to text | 1.0 s | Whisper `small` on 8 CPU threads, for a sentence of about six seconds. `medium` takes 2.7 s. The first sentence takes about a second longer, because the language is detected once. |
+| Text to shot | 1.1 to 1.9 s | Claude Haiku, streamed. The film starts as soon as the shot's prompt is complete, before the rest of the answer. Now and then a call takes about 4 s. |
+| Taking the prompt | 0.1 to 0.3 s | The block the video model is working on is dropped. |
+| First frames of the new shot | 1.2 to 1.3 s | LongLive encodes the prompt, rebuilds its memory with it and denoises one block of 12 frames. |
+| Latents to layers | 0.055 s | picasscii, for those 12 frames. Included in the line above. |
+| Showing it | next frame | The stage skips what it still holds of the old shot. |
+
+Once a shot runs, LongLive needs about 0.74 s for a block of 0.75 s of film, so the film keeps up
+with real time. picasscii alone decodes about 220 frames a second and needs about 1.5 GB of
+graphics memory; the rest of the 20 GB is LongLive.
+
+A local language model as the director was tried and is slower on this machine: the film leaves
+only 3 to 4 GB of graphics memory free, and a 7B model that runs partly on the CPU takes five to
+ten seconds for the same shot.
 
 ## Run it
 
