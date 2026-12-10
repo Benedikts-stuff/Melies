@@ -98,6 +98,10 @@ function narrate(index: number, share: number): void {
   if (writtenPart.textContent !== text) {
     writtenPart.textContent = text;
     unwrittenPart.textContent = chapter.text.slice(text.length);
+    // A long passage rolls through three lines like a subtitle, so it never covers the picture.
+    const caption = writtenPart.parentElement!;
+    const end = Array.from(writtenPart.getClientRects()).at(-1)?.bottom ?? 0;
+    caption.scrollTop += Math.max(-caption.scrollTop, end - caption.getBoundingClientRect().bottom);
   }
   mark("writing", String(share > 0 && share < 1));
   mark("input", chapter.input ?? "text");

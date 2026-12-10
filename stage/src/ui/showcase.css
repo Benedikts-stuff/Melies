@@ -236,6 +236,8 @@ body[data-chapter=""] #chapters {
 
 #caption {
   min-height: 1.45em;
+  max-height: 4.35em;
+  overflow: hidden;
   max-width: min(44ch, 100%);
   font-size: clamp(17px, 1.75vw, 28px);
   line-height: 1.45;
