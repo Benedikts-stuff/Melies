@@ -7,8 +7,16 @@ import "./ui/showcase.css";
 
 // Relative, so the built site runs from any folder of any host.
 const STORY = "story";
-/** Share of a chapter's scroll over which its sentence is written; then its picture forms. */
-const WRITE: [number, number] = [0.1, 0.4];
+/** The page scrolls by itself at this share of the window height a second, everywhere. */
+const DRIFT = 0.08;
+/**
+ * Characters a second at which a sentence is written at that pace, which sets how long its chapter
+ * is: a short sentence briskly, a passage of 300 characters or more slowly enough to read along.
+ */
+const READ_CPS: [number, number] = [22, 14];
+/** Window heights a chapter scrolls before its sentence starts, and after it is written, when its picture forms. */
+const LEAD = 0.17;
+const TAIL = 0.9;
 /** How far the camera swings around the stage while one section scrolls past (radians). */
 const SWING = 0.34;
 const UNFORMED = 0.55;
@@ -16,12 +24,6 @@ const DISSOLVE = 0.7;
 const DISSOLVE_MS = 450;
 /** Smallest cell on screen, in CSS pixels, at which a character still reads as a character. */
 const GLYPH_PX = 8;
-/** The page scrolls by itself: a sentence at this many characters a second, ... */
-const READ_CPS = 26;
-/** ... a rest of this many seconds once its picture stands, ... */
-const REST_S = 3;
-/** ... and elsewhere this share of the window height a second. */
-const DRIFT = 0.12;
 /** Seconds after the viewer's own scrolling until the page moves on again. */
 const RESUME_S = 2.5;
 
@@ -46,7 +48,7 @@ let cutting = false;
 let clock = 0;
 let scatter = 1;
 let last = performance.now();
-const stroll = { on: !calm, to: 0, seen: 0, wait: RESUME_S, rested: -1, rest: 0 };
+const stroll = { on: !calm, to: 0, seen: 0, wait: RESUME_S, pace: 0 };
 
 function fitCanvas(): void {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -120,10 +122,11 @@ function narrate(index: number, share: number): void {
 }
 
 /** Reads the scroll position: which section poses the stage, which sentence, which picture. */
-function follow(): { pose: number; turn: number; index: number; share: number; height: number } {
+function follow(): { pose: number; turn: number } {
   const { section, progress } = place();
   const index = section.dataset.chapter === undefined ? -1 : Number(section.dataset.chapter);
-  const share = calm ? 1 : (progress - WRITE[0]) / (WRITE[1] - WRITE[0]);
+  const [from, to] = [Number(section.dataset.from ?? 0), Number(section.dataset.to ?? 1)];
+  const share = calm ? 1 : (progress - from) / (to - from);
   // A chapter's picture only forms once its sentence is written; until then the one before it stands.
   // Outside the story the picture stays, except where a section names the chapter it wants to show.
   const teaser = section.dataset.film && chapters.length ? Number(section.dataset.film) : -1;
@@ -138,35 +141,24 @@ function follow(): { pose: number; turn: number; index: number; share: number; h
   return {
     pose: unformed ? UNFORMED : Number(section.dataset.scatter ?? 0),
     turn: Number(section.dataset.turn ?? 0) + (calm ? 0 : (progress - 0.5) * SWING),
-    index,
-    share,
-    height: section.offsetHeight,
   };
 }
 
 /**
- * Scrolls the page on by itself: through a sentence at reading pace, a rest once its picture
- * stands, a slow drift everywhere else. Whoever scrolls takes over, and the page moves on a moment
- * after they stop.
+ * Scrolls the page on by itself at one steady pace. Whoever scrolls takes over, and the page picks
+ * up speed again a moment after they stop.
  */
-function wander(dt: number, index: number, share: number, height: number): void {
+function wander(dt: number): void {
   if (!playing) return;
   if (Math.abs(window.scrollY - stroll.seen) > 1) stroll.wait = RESUME_S;
   stroll.wait = Math.max(0, stroll.wait - dt);
   if (!stroll.on || stroll.wait > 0) {
-    stroll.to = stroll.seen = window.scrollY;
+    [stroll.to, stroll.seen, stroll.pace] = [window.scrollY, window.scrollY, 0];
     return;
   }
 
-  let pace = DRIFT * window.innerHeight;
-  if (index >= 0 && share >= 0 && share < 1) {
-    pace = ((WRITE[1] - WRITE[0]) * height) / Math.max(1.5, chapters[index].text.length / READ_CPS);
-  } else if (index >= 0 && share >= 1 && stroll.rested !== index) {
-    stroll.rest += dt;
-    pace = 0;
-    if (stroll.rest >= REST_S) [stroll.rested, stroll.rest] = [index, 0];
-  }
-  stroll.to = Math.min(stroll.to + pace * dt, document.documentElement.scrollHeight - window.innerHeight);
+  stroll.pace += (DRIFT * window.innerHeight - stroll.pace) * Math.min(1, dt * 2);
+  stroll.to = Math.min(stroll.to + stroll.pace * dt, document.documentElement.scrollHeight - window.innerHeight);
   window.scrollTo({ top: stroll.to, behavior: "instant" });
   stroll.seen = window.scrollY;
 }
@@ -180,8 +172,8 @@ function setStroll(on: boolean): void {
 function tick(now: number): void {
   const dt = (now - last) / 1000;
   last = now;
-  const { pose, turn, index, share, height } = follow();
-  wander(Math.min(dt, 0.1), index, share, height);
+  const { pose, turn } = follow();
+  wander(Math.min(dt, 0.1));
   const target = cutting ? Math.max(pose, DISSOLVE) : pose;
   scatter += (target - scatter) * Math.min(1, dt * (target > scatter ? 6 : 1.8));
   options.orbit = [options.orbit[0] + (turn - options.orbit[0]) * Math.min(1, dt * 3), 0];
@@ -210,6 +202,14 @@ function layOut(): void {
     section.className = "chapter";
     section.dataset.stage = "film";
     section.dataset.chapter = String(i);
+    // At the page's own pace the sentence is written at reading speed, so a long passage is a long chapter.
+    const long = Math.min(1, Math.max(0, (chapter.text.length - 100) / 200));
+    const cps = READ_CPS[0] + (READ_CPS[1] - READ_CPS[0]) * long;
+    const span = Math.max(0.3, (chapter.text.length / cps) * DRIFT);
+    const length = LEAD + span + TAIL;
+    section.style.minHeight = `${length * 100}vh`;
+    section.dataset.from = String(LEAD / length);
+    section.dataset.to = String((LEAD + span) / length);
     section.append(Object.assign(document.createElement("p"), { textContent: chapter.text }));
     story.append(section);
     ticks.append(document.createElement("i"));
