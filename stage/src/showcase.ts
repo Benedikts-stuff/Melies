@@ -1,0 +1,178 @@
+import { buildAtlas, loadFont } from "./gl/atlas";
+import { ASCII_GLYPHS, StageRenderer, type StageOptions } from "./gl/renderer";
+import { FILM_LOOK } from "./look";
+import type { MlfClip, MlfHeader } from "./mlf";
+import { bounce, loadClip, loadStory, written, type Chapter } from "./story";
+import "./ui/showcase.css";
+
+// Relative, so the built site runs from any folder of any host.
+const STORY = "story";
+/** Share of a chapter's scroll over which its sentence is written; then its picture forms. */
+const WRITE: [number, number] = [0.1, 0.4];
+/** How far the camera swings around the stage while one section scrolls past (radians). */
+const SWING = 0.34;
+const UNFORMED = 0.55;
+const DISSOLVE = 0.7;
+const DISSOLVE_MS = 450;
+/** Smallest cell on screen, in CSS pixels, at which a character still reads as a character. */
+const GLYPH_PX = 8;
+
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const options: StageOptions = { ...FILM_LOOK };
+const canvas = document.querySelector<HTMLCanvasElement>("#stage")!;
+const gl = canvas.getContext("webgl2", { antialias: false, alpha: false })!;
+const writtenPart = document.querySelector<HTMLElement>("#written")!;
+const unwrittenPart = document.querySelector<HTMLElement>("#unwritten")!;
+const hint = document.querySelector<HTMLElement>("#hint")!;
+const ticks = document.querySelector<HTMLElement>("#chapters")!;
+
+let chapters: Chapter[] = [];
+let sections: HTMLElement[] = [];
+let atlas: WebGLTexture | null = null;
+let renderer: StageRenderer | null = null;
+const clips = new Map<number, Promise<MlfClip>>();
+let playing: { clip: MlfClip; shown: number } | null = null;
+let wanted = -1;
+let cutting = false;
+let clock = 0;
+let scatter = 1;
+let last = performance.now();
+
+function fitCanvas(): void {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(window.innerWidth * dpr);
+  canvas.height = Math.round(window.innerHeight * dpr);
+}
+
+function clipOf(index: number): Promise<MlfClip> {
+  if (!clips.has(index)) clips.set(index, loadClip(STORY, chapters[index]));
+  return clips.get(index)!;
+}
+
+/**
+ * Cell size that keeps the characters readable: a stage that is small on screen, or moved aside
+ * and scaled down by the page, is drawn with fewer and larger cells instead of tiny ones.
+ */
+function cellSize(header: MlfHeader): number {
+  const zoom = new DOMMatrix(getComputedStyle(canvas).transform).a;
+  const stagePx = options.floating * Math.min(window.innerWidth, (window.innerHeight * header.cols) / header.rows) * zoom;
+  return Math.max(2, (2 * GLYPH_PX * header.cols) / stagePx);
+}
+
+/** Lets the picture of chapter `index` form; the one before it dissolves first. */
+async function cut(index: number): Promise<void> {
+  if (index === wanted) return;
+  wanted = index;
+  cutting = true;
+  const [clip] = await Promise.all([clipOf(index), new Promise((done) => setTimeout(done, playing ? DISSOLVE_MS : 0))]);
+  if (index !== wanted) return;
+
+  renderer ??= new StageRenderer(gl, clip.header, atlas!);
+  playing = { clip, shown: -1 };
+  clock = 0;
+  cutting = false;
+  if (index + 1 < chapters.length) void clipOf(index + 1);
+}
+
+/** The section at the middle of the window, and how far the page has scrolled through it (0 to 1). */
+function place(): { section: HTMLElement; progress: number } {
+  const middle = window.innerHeight / 2;
+  for (const section of sections) {
+    const box = section.getBoundingClientRect();
+    if (box.bottom > middle) return { section, progress: Math.max(0, (middle - box.top) / box.height) };
+  }
+  return { section: sections[sections.length - 1], progress: 1 };
+}
+
+function mark(key: string, value: string): void {
+  if (document.body.dataset[key] !== value) document.body.dataset[key] = value;
+}
+
+/** Writes the sentence of chapter `index` as far as the scroll has come; -1 is outside the story. */
+function narrate(index: number, share: number): void {
+  mark("chapter", index < 0 ? "" : String(index));
+  if (index < 0) return;
+
+  const chapter = chapters[index];
+  const text = written(chapter.text, share);
+  if (writtenPart.textContent !== text) {
+    writtenPart.textContent = text;
+    unwrittenPart.textContent = chapter.text.slice(text.length);
+  }
+  mark("writing", String(share > 0 && share < 1));
+  mark("input", chapter.input ?? "text");
+  hint.textContent = share <= 0 ? "" : chapter.input === "voice" ? "spoken" : "typed";
+  Array.from(ticks.children).forEach((tick, i) => tick.toggleAttribute("aria-current", i === index));
+}
+
+/** Reads the scroll position: which section poses the stage, which sentence, which picture. */
+function follow(): { pose: number; turn: number } {
+  const { section, progress } = place();
+  const index = section.dataset.chapter === undefined ? -1 : Number(section.dataset.chapter);
+  const share = calm ? 1 : (progress - WRITE[0]) / (WRITE[1] - WRITE[0]);
+  // A chapter's picture only forms once its sentence is written; until then the one before it stands.
+  // Outside the story the picture stays, except where a section names the chapter it wants to show.
+  const teaser = section.dataset.film && chapters.length ? Number(section.dataset.film) : -1;
+  const film = index < 0 ? teaser : share >= 1 ? index : index - 1;
+
+  mark("stage", section.dataset.stage ?? "film");
+  narrate(index, share);
+  if (film >= 0) void cut(film);
+  else if (index === 0) void cut(0);
+
+  const unformed = index === 0 && film < 0;
+  return {
+    pose: unformed ? UNFORMED : Number(section.dataset.scatter ?? 0),
+    turn: Number(section.dataset.turn ?? 0) + (calm ? 0 : (progress - 0.5) * SWING),
+  };
+}
+
+function tick(now: number): void {
+  const dt = (now - last) / 1000;
+  last = now;
+  const { pose, turn } = follow();
+  const target = cutting ? Math.max(pose, DISSOLVE) : pose;
+  scatter += (target - scatter) * Math.min(1, dt * (target > scatter ? 6 : 1.8));
+  options.orbit = [options.orbit[0] + (turn - options.orbit[0]) * Math.min(1, dt * 3), 0];
+
+  if (playing && renderer) {
+    const { frames, header } = playing.clip;
+    clock += Math.min(dt, 0.1);
+    options.dotPx = cellSize(header);
+    const at = bounce(clock * header.fps, frames.length);
+    const a = Math.floor(at);
+    if (a !== playing.shown) {
+      renderer.upload(frames[a], frames[Math.min(a + 1, frames.length - 1)]);
+      playing.shown = a;
+    }
+    renderer.render(at - a, options, now / 1000, scatter);
+  }
+  requestAnimationFrame(tick);
+}
+
+/** Gives every sentence of the story its stretch of the page and its line in the margin. */
+function layOut(): void {
+  const story = document.querySelector<HTMLElement>("#story")!;
+  chapters.forEach((chapter, i) => {
+    const section = document.createElement("section");
+    section.className = "chapter";
+    section.dataset.stage = "film";
+    section.dataset.chapter = String(i);
+    section.append(Object.assign(document.createElement("p"), { textContent: chapter.text }));
+    story.append(section);
+    ticks.append(document.createElement("i"));
+  });
+  sections = Array.from(document.querySelectorAll<HTMLElement>("[data-stage]:not(body)"));
+}
+
+async function main(): Promise<void> {
+  atlas = buildAtlas(gl, ASCII_GLYPHS, await loadFont("fonts/DejaVuSansMono.ttf"));
+  chapters = await loadStory(STORY).catch(() => []);
+  layOut();
+  fitCanvas();
+  window.addEventListener("resize", fitCanvas);
+  if (chapters.length) void clipOf(0);
+  requestAnimationFrame(tick);
+}
+
+void main();

@@ -1,0 +1,398 @@
+@font-face {
+  font-family: "MeliesMono";
+  src: url("/fonts/DejaVuSansMono.ttf");
+}
+
+:root {
+  --void: #020203;
+  --ink: #b9b3a6;
+  --dim: #5d5a55;
+  --ember: #e7a65a;
+  --edge: clamp(24px, 9vw, 150px);
+  color-scheme: dark;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--void);
+  color: var(--ink);
+  font: 14px/1.6 "MeliesMono", ui-monospace, monospace;
+  letter-spacing: 0.06em;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+  transition: color 0.3s;
+}
+
+a:focus-visible {
+  outline: 1px solid var(--dim);
+  outline-offset: 6px;
+}
+
+/* The stage stays put while the page scrolls past; sections lift it, move it aside or leave the page to the text. */
+#stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  transition: transform 1.6s cubic-bezier(0.3, 0, 0.15, 1), opacity 1.2s;
+}
+
+/* In the story it leaves room below for the narrator's sentence. */
+body[data-stage="film"] #stage {
+  transform: translateY(-4vh) scale(0.92);
+}
+
+body[data-stage="aside"] #stage,
+body[data-stage="beside"] #stage {
+  transform: translateX(17vw) scale(0.68);
+}
+
+body[data-stage="veiled"] #stage {
+  opacity: 0;
+}
+
+header {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 28px 32px 36px;
+  color: var(--dim);
+  /* Text that scrolls up fades out under the links instead of running through them. */
+  background: linear-gradient(var(--void) 45%, transparent);
+}
+
+.mark {
+  letter-spacing: 0.32em;
+  text-transform: lowercase;
+}
+
+header nav {
+  display: flex;
+  gap: 28px;
+}
+
+header a:hover,
+header a:focus-visible {
+  color: var(--ink);
+}
+
+main {
+  position: relative;
+  z-index: 1;
+}
+
+section,
+footer {
+  position: relative;
+  box-sizing: border-box;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 var(--edge);
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+  font-weight: 400;
+}
+
+.hero h1 {
+  font-size: clamp(22px, 2.5vw, 40px);
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+}
+
+.cue {
+  position: absolute;
+  inset: auto 0 34px;
+  text-align: center;
+  color: var(--dim);
+  letter-spacing: 0.32em;
+  animation: breathe 3.2s ease-in-out infinite;
+}
+
+body:not([data-chapter=""]) .cue {
+  visibility: hidden;
+}
+
+/* A chapter is only room to scroll through: its sentence is shown by the narrator below. */
+.chapter {
+  min-height: 170vh;
+}
+
+.chapter p {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.note {
+  min-height: 92vh;
+}
+
+/* Idea, inspiration and name are one passage that scrolls past the stage beside it. */
+.about {
+  justify-content: flex-start;
+  gap: 15vh;
+  padding-block: 24vh;
+}
+
+.note h2 {
+  margin-bottom: 26px;
+  font-size: clamp(19px, 1.7vw, 27px);
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+}
+
+.note h2 b {
+  display: block;
+  margin-bottom: 14px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ember);
+  letter-spacing: 0.32em;
+}
+
+.note p {
+  max-width: min(40ch, 30vw);
+  font-size: clamp(14px, 1.05vw, 16px);
+  line-height: 1.95;
+}
+
+.note p + p {
+  margin-top: 1.5em;
+}
+
+.aside {
+  color: var(--dim);
+}
+
+footer {
+  align-items: center;
+  gap: 48px;
+  text-align: center;
+  line-height: 1.95;
+}
+
+.links {
+  font-size: clamp(15px, 1.2vw, 18px);
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 18px 56px;
+}
+
+.links a,
+.note a {
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--dim);
+}
+
+.links a:hover,
+.links a:focus-visible,
+.note a:hover,
+.note a:focus-visible {
+  color: var(--ember);
+  border-color: var(--ember);
+}
+
+/* The narrator's line, as on the live stage: the sentence, and the dot that listens. */
+.narrator {
+  position: fixed;
+  inset: auto 0 max(5vh, 36px);
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding: 0 24px;
+  text-align: center;
+  pointer-events: none;
+  transition: opacity 0.8s;
+}
+
+body[data-chapter=""] .narrator,
+body[data-chapter=""] #chapters {
+  opacity: 0;
+}
+
+#caption {
+  min-height: 1.45em;
+  max-width: min(44ch, 100%);
+  font-size: clamp(17px, 1.75vw, 28px);
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  text-wrap: balance;
+}
+
+.how {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 1.6em;
+}
+
+#unwritten {
+  visibility: hidden;
+}
+
+body[data-writing="true"] #written {
+  box-shadow: 1px 0 0 var(--ember);
+}
+
+#hint {
+  font-size: 13px;
+  color: var(--dim);
+  letter-spacing: 0.32em;
+}
+
+#hint:empty {
+  display: none;
+}
+
+#talk {
+  position: relative;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--dim);
+  border-radius: 50%;
+  transition: background 0.3s, border-color 0.3s;
+}
+
+#talk::after {
+  content: "";
+  position: absolute;
+  inset: -9px;
+  border: 1px solid var(--ember);
+  border-radius: 50%;
+  opacity: 0;
+}
+
+body[data-writing="true"] #talk {
+  background: var(--ember);
+  border-color: var(--ember);
+}
+
+body[data-writing="true"][data-input="voice"] #talk::after {
+  animation: ring 1.2s ease-out infinite;
+}
+
+/* Where in the story the page is: one short line per sentence. */
+#chapters {
+  position: fixed;
+  top: 50%;
+  right: 32px;
+  z-index: 2;
+  display: grid;
+  justify-items: end;
+  gap: 11px;
+  transform: translateY(-50%);
+  transition: opacity 0.8s;
+}
+
+#chapters i {
+  width: 10px;
+  height: 1px;
+  background: var(--dim);
+  transition: width 0.5s, background 0.5s;
+}
+
+#chapters i[aria-current] {
+  width: 22px;
+  background: var(--ink);
+}
+
+@keyframes ring {
+  from {
+    transform: scale(0.4);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+/* Narrow screens: the stage sits above the text instead of beside it. */
+@media (max-width: 760px) {
+  body[data-stage="film"] #stage {
+    transform: translateY(-6vh);
+  }
+
+  body[data-stage="aside"] #stage {
+    transform: translateY(-21vh);
+  }
+
+  /* The long passage has no room beside or above it: it stands alone. */
+  body[data-stage="beside"] #stage {
+    transform: none;
+    opacity: 0;
+  }
+
+  .about {
+    justify-content: flex-start;
+    padding-block: 16vh;
+  }
+
+  .hero,
+  .note {
+    justify-content: flex-end;
+    padding-bottom: 13vh;
+  }
+
+  .note p {
+    max-width: 40ch;
+  }
+
+  header {
+    padding: 22px 24px 32px;
+  }
+
+  header nav {
+    gap: 18px;
+  }
+
+  #chapters {
+    right: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  #stage {
+    transition: none;
+  }
+
+  .cue,
+  #talk::after {
+    animation: none !important;
+  }
+}

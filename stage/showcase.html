@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Méliès turns a told story into a living film drawn with text characters." />
+    <title>Méliès</title>
+  </head>
+  <body data-stage="aside" data-chapter="">
+    <canvas id="stage" aria-hidden="true"></canvas>
+
+    <header>
+      <a class="mark" href="#top">Méliès</a>
+      <nav aria-label="Links">
+        <a href="https://github.com/Benedikts-stuff/Melies">github</a>
+        <a href="https://benedikt-engel.me">benedikt engel</a>
+      </nav>
+    </header>
+
+    <div class="narrator" aria-hidden="true">
+      <p id="caption"><span id="written"></span><span id="unwritten"></span></p>
+      <p class="how"><i id="talk"></i><span id="hint"></span></p>
+    </div>
+    <div id="chapters" aria-hidden="true"></div>
+
+    <main>
+      <section id="top" class="hero" data-stage="aside" data-film="0">
+        <h1>Tell a story.<br />Watch it become a film<br />made of characters.</h1>
+        <p class="cue">scroll</p>
+      </section>
+
+      <div id="story"></div>
+
+      <section class="note about" data-stage="beside">
+        <div>
+          <h2>the idea</h2>
+          <p>
+            A storyteller speaks and the picture follows. No prompt box, no render button: one sentence after another,
+            and between them the scene stays quietly alive.
+          </p>
+          <p>
+            The film is made on one graphics card at home, and not of pixels. It is drawn with text characters, on a
+            small stage that has depth.
+          </p>
+        </div>
+        <div>
+          <h2>the inspiration</h2>
+          <p>
+            A scene in the fourth season of Westworld. Someone tells a story, and a machine builds it piece by piece as
+            a small diorama of sand that floats in the dark.
+          </p>
+          <p>We wanted to know how close one can get to that at home, with characters instead of sand.</p>
+        </div>
+        <div>
+          <h2>the name</h2>
+          <p>
+            Georges Méliès was a stage magician in Paris who became one of the first film makers. Around 1900 he built
+            whole worlds on a small stage of glass, with stop tricks, dissolves and frames tinted by hand.
+          </p>
+          <p>He showed that a film can be a dream and not only a record. This project tries the same on a much smaller stage.</p>
+        </div>
+      </section>
+
+      <section class="note" data-stage="aside" data-turn="-0.08">
+        <h2><b>01</b>listen</h2>
+        <p>You hold a key and talk, or you type. Speech is written down by Whisper.</p>
+      </section>
+
+      <section class="note" data-stage="aside" data-turn="-0.03">
+        <h2><b>02</b>direct</h2>
+        <p>
+          A language model is the director. It turns each sentence into one shot, reduced to what the sentence is
+          about, and it remembers who is in the story and where they are.
+        </p>
+        <p>It also understands a correction or an undo, and takes the scene again.</p>
+      </section>
+
+      <section class="note" data-stage="aside" data-turn="0.03">
+        <h2><b>03</b>film</h2>
+        <p>
+          A streaming video model, LongLive on Wan 2.1, films the shot. Its frames are never turned into pixels. They
+          stay in the compressed form the model thinks in.
+        </p>
+      </section>
+
+      <section class="note" data-stage="aside" data-turn="0.08">
+        <h2><b>04</b>picasscii</h2>
+        <p>
+          picasscii is the model we trained for this project. It reads that compressed form and writes layers instead
+          of an image: brightness, contour lines, depth, colour, figures and light.
+        </p>
+        <p>
+          It learned them from a teacher built on depth and segmentation models, on about 2,900 short clips. It has 36
+          million parameters.
+        </p>
+        <p><a href="https://huggingface.co/BNENGL/picasscii">picasscii on hugging face</a></p>
+      </section>
+
+      <section class="note" data-stage="aside" data-turn="0.16">
+        <h2><b>05</b>draw</h2>
+        <p>
+          The look is a shader in your browser. For each of 208 × 120 cells it picks a character: strokes that follow
+          the contours, dots and blocks for the surfaces.
+        </p>
+        <p>Every cell knows its depth, so the picture is a small stage and not a flat screen.</p>
+      </section>
+
+      <footer data-stage="veiled" data-scatter="1">
+        <p class="links">
+          <a href="https://github.com/Benedikts-stuff/Melies">the code on github</a>
+          <a href="https://huggingface.co/BNENGL/picasscii">the model on hugging face</a>
+          <a href="https://benedikt-engel.me">benedikt-engel.me</a>
+        </p>
+        <p class="aside">
+          Open source under the MIT licence. Work in progress.<br />
+          The film on this page is a recording, nothing is computed here.
+        </p>
+      </footer>
+    </main>
+    <script type="module" src="/src/showcase.ts"></script>
+  </body>
+</html>

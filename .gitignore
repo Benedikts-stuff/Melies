@@ -10,6 +10,7 @@ build/
 node_modules/
 stage/dist/
 stage/public/samples
+stage/public/story
 *.mlf
 stage/.cache/
 .env

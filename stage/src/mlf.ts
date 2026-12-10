@@ -58,6 +58,37 @@ export function parseMlf(buffer: ArrayBuffer): MlfClip {
   return { header: found.header, frames };
 }
 
+/** Writes a clip as an `.mlf` file, the inverse of `parseMlf`. */
+export function encodeMlf(clip: MlfClip): Uint8Array {
+  const header = new TextEncoder().encode(JSON.stringify(clip.header));
+  const parts: Uint8Array[] = [new TextEncoder().encode(MAGIC), new Uint8Array(4), header];
+  new DataView(parts[1].buffer).setUint32(0, header.length, true);
+  for (const frame of clip.frames) parts.push(frame.dots, frame.color, frame.aux);
+
+  const file = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    file.set(part, at);
+    at += part.length;
+  }
+  return file;
+}
+
+/**
+ * Rewrites the frames of an `.mlf` file as differences to the frame before, or back with `undo`.
+ * Frames whose quiet parts are held differ in few values, so the differences compress far better.
+ */
+export function delta(file: Uint8Array, undo = false): Uint8Array {
+  const found = layout(file);
+  if (!found) throw new Error("truncated .mlf header");
+
+  const out = Uint8Array.from(file);
+  for (let i = found.start + found.size; i < file.length; i++) {
+    out[i] = undo ? out[i] + out[i - found.size] : file[i] - file[i - found.size];
+  }
+  return out;
+}
+
 /** Reads an endless `.mlf` stream: calls back once with the header, then with every completed frame. */
 export async function streamMlf(
   body: ReadableStream<Uint8Array>,
