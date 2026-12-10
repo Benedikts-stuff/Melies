@@ -43,6 +43,12 @@ export interface StageOptions {
   floating: number;
   /** 1 stages the picture: sparse, cool scenery, a moat around figures, figures a step in front. */
   staging: number;
+  /** 1 draws each contour as one line of joined strokes instead of a band of parallel ones (ASCII look). */
+  crisp: number;
+  /** 1 gives the story's foreground full, saturated colour against muted scenery (ASCII look). */
+  vivid: number;
+  /** 1 empties scenery that holds only dim texture or stray glyphs (ASCII look). */
+  clean: number;
 }
 
 interface Target {
@@ -209,6 +215,9 @@ export class StageRenderer {
     gl.uniform1f(p.loc("uCellPx"), cellPx);
     gl.uniform1f(p.loc("uSpread"), (2 * SPREAD) / TILE);
     gl.uniform1f(p.loc("uLine"), options.line);
+    gl.uniform1f(p.loc("uCrisp"), options.crisp);
+    gl.uniform1f(p.loc("uVivid"), options.vivid);
+    gl.uniform1f(p.loc("uClean"), options.clean);
     gl.uniform1f(p.loc("uColor"), options.color);
     gl.uniform2f(p.loc("uOrbit"), options.orbit[0], options.orbit[1]);
 

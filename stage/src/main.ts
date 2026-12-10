@@ -1,28 +1,16 @@
 import { buildAtlas, loadFont } from "./gl/atlas";
 import { ASCII_GLYPHS, StageRenderer, type Look, type StageOptions } from "./gl/renderer";
-import { parseMlf, type MlfClip } from "./mlf";
+import { FILM_LOOK } from "./look";
+import { parseMlf, type LayerFrame, type MlfClip } from "./mlf";
+import { Steady } from "./steady";
 import "./ui/style.css";
 
-const options: StageOptions = {
-  look: "ascii",
-  bloom: 0.75,
-  dotPx: 2,
-  contrast: 1.3,
-  brightness: 0.1,
-  line: 0.28,
-  color: 1,
-  noise: 0,
-  depth: 0.35,
-  orbit: [0, 0],
-  aperture: 3.5,
-  veil: 0.10,
-  diorama: 1,
-  floating: 0,
-  staging: 0,
-};
+const options: StageOptions = { ...FILM_LOOK };
 
 interface Playback {
   clip: MlfClip;
+  /** The clip's frames as the stage shows them, with quiet parts held and the matte settled. */
+  settled: LayerFrame[];
   renderer: StageRenderer;
   uploaded: number;
 }
@@ -63,7 +51,9 @@ async function play(name: string): Promise<void> {
   ]);
 
   const clip = parseMlf(buffer);
-  playback = { clip, renderer: new StageRenderer(gl, clip.header, atlas!), uploaded: -1 };
+  const steady = new Steady(clip.header.cols);
+  const settled = clip.frames.map((frame) => steady.frame(frame));
+  playback = { clip, settled, renderer: new StageRenderer(gl, clip.header, atlas!), uploaded: -1 };
   clock = 0;
   scatterTarget = 0;
   fitCanvas();
@@ -84,7 +74,8 @@ function tick(now: number): void {
     const index = Math.floor(t) % count;
 
     if (index !== playback.uploaded) {
-      renderer.upload(clip.frames[index], clip.frames[(index + 1) % count]);
+      const frames = options.clean ? playback.settled : clip.frames;
+      renderer.upload(frames[index], frames[(index + 1) % count]);
       playback.uploaded = index;
     }
     renderer.render(t - Math.floor(t), options, now / 1000, scatter);
@@ -153,11 +144,17 @@ async function main(): Promise<void> {
   }
 
   bindLookButtons();
-  toggle("#color", "c", (on) => (options.color = on ? 1 : 0), true);
-  toggle("#noise", "n", (on) => (options.noise = on ? 1 : 0), false);
-  toggle("#bloom", "b", (on) => (options.bloom = on ? 0.75 : 0), true);
-  toggle("#diorama", "d", (on) => (options.diorama = on ? 1 : 0), true);
-  toggle("#staging", "s", (on) => (options.staging = on ? 1 : 0), false);
+  toggle("#color", "c", (on) => (options.color = on ? 1 : 0), options.color > 0);
+  toggle("#noise", "n", (on) => (options.noise = on ? 1 : 0), options.noise > 0);
+  toggle("#bloom", "b", (on) => (options.bloom = on ? FILM_LOOK.bloom : 0), true);
+  toggle("#diorama", "d", (on) => (options.diorama = on ? FILM_LOOK.diorama : 0), true);
+  toggle("#staging", "s", (on) => (options.staging = on ? 1 : 0), options.staging > 0);
+  toggle("#crisp", "l", (on) => (options.crisp = on ? 1 : 0), options.crisp > 0);
+  toggle("#vivid", "v", (on) => (options.vivid = on ? 1 : 0), options.vivid > 0);
+  toggle("#clean", "e", (on) => {
+    options.clean = on ? 1 : 0;
+    if (playback) playback.uploaded = -1;
+  }, options.clean > 0);
   slider("#dot", "dotPx");
   slider("#contrast", "contrast");
   slider("#brightness", "brightness");

@@ -1,7 +1,8 @@
 import { FrameBuffer } from "./buffer";
 import { buildAtlas, loadFont } from "./gl/atlas";
-import { ASCII_GLYPHS, StageRenderer, type Look, type StageOptions } from "./gl/renderer";
+import { ASCII_GLYPHS, StageRenderer, type StageOptions } from "./gl/renderer";
 import { streamMlf, type LayerFrame, type MlfHeader } from "./mlf";
+import { FILM_LOOK } from "./look";
 import { Ambience } from "./sound";
 import { Steady } from "./steady";
 import "./ui/demo.css";
@@ -22,23 +23,7 @@ interface Timeline {
   chapters: { start: number; text: string; mood: string; rest: boolean }[];
 }
 
-const options: StageOptions = {
-  look: "particles",
-  bloom: 0.75,
-  dotPx: 2,
-  contrast: 1.3,
-  brightness: 0.1,
-  line: 0.28,
-  color: 1,
-  noise: 0,
-  depth: 0.35,
-  orbit: [0, 0],
-  aperture: 3.5,
-  veil: 0.1,
-  diorama: 0.5,
-  floating: 0.76,
-  staging: 1,
-};
+const options: StageOptions = { ...FILM_LOOK };
 
 const RETRY_MS = 2000;
 const HINTS: Record<State | "mute", string> = {
@@ -177,27 +162,6 @@ function bindReel(): void {
   });
 }
 
-/** Switches between the particle and ASCII looks: the picture disperses and gathers again in the new one. */
-function bindLooks(): void {
-  const set = (look: Look, ripple = true): void => {
-    if (ripple && look !== options.look) {
-      scatterTarget = 0.6;
-      setTimeout(() => (scatterTarget = 0), 260);
-    }
-    setTimeout(() => (options.look = look), ripple ? 180 : 0);
-    for (const name of ["particles", "ascii"]) {
-      document.querySelector(`#${name}`)!.setAttribute("aria-pressed", String(name === look));
-    }
-  };
-  for (const name of ["particles", "ascii"] as const) {
-    document.querySelector(`#${name}`)!.addEventListener("click", () => set(name));
-    window.addEventListener("keydown", (e) => {
-      if (e.key.toLowerCase() === name[0] && !(e.target instanceof HTMLInputElement)) set(name);
-    });
-  }
-  set(options.look, false);
-}
-
 /** Resolves once the page is on screen; a hidden page must not pull a film nobody watches. */
 function visible(): Promise<void> {
   return new Promise((resolve) => {
@@ -262,7 +226,7 @@ async function project(atlas: WebGLTexture): Promise<never> {
       const first = Number(response.headers.get("X-Melies-First") ?? 0);
       const begin = (header: MlfHeader): void => {
         renderer ??= new StageRenderer(gl, header, atlas);
-        film = { buffer: new FrameBuffer(header.fps, 1), steady: new Steady(), first };
+        film = { buffer: new FrameBuffer(header.fps, 1), steady: new Steady(header.cols), first };
       };
       const frame = (next: LayerFrame): void => {
         film!.buffer.push(film!.steady.frame(next));
@@ -383,7 +347,6 @@ async function main(): Promise<void> {
 
   setState("off");
   bindNarrator();
-  bindLooks();
   bindReel();
   bindSound();
   requestAnimationFrame(tick);

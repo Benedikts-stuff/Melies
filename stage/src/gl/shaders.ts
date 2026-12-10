@@ -145,6 +145,7 @@ precision highp float;
 uniform sampler2D uDotsA, uDotsB, uColorA, uColorB, uAuxA, uAuxB;
 uniform vec2 uCellGrid, uOrbit;
 uniform float uMix, uTime, uScatter, uCellPx, uContrast, uBrightness, uLine, uColor, uDepth, uDiorama, uPass;
+uniform float uCrisp, uVivid, uClean;
 flat out int vGlyph;
 out vec3 vInk;
 out vec3 vBody;
@@ -155,6 +156,7 @@ const float PIVOT = 2.0;
 const float FAR = 3.5;
 const vec4 OFFSCREEN = vec4(2.0, 2.0, 2.0, 1.0);
 const vec3 MONO_INK = vec3(0.95, 0.92, 0.82);
+const float CLEAN_CUT = 0.34;
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -184,6 +186,33 @@ vec3 dotsAt(vec2 at) {
 
 float depthOf(float near) {
   return 1.0 / mix(1.0 / FAR, 1.0, near);
+}
+
+// Line strength and nearness of the cell at a position.
+vec2 ridge(vec2 at) {
+  at = clamp(at, 0.002, 0.998);
+  vec3 layers = dotsAt(at);
+  return vec2(max(layers.g, 0.16 * contour(at)), layers.b);
+}
+
+// The direction a line runs through the cell (0 ─, 1 ╱, 2 │, 3 ╲): the one along which the line
+// continues most strongly on both sides, so neighbouring strokes join up. crest is true only
+// for the cell in the middle of the line, so a line is one stroke wide and not a band of them.
+// At a depth step the cell on the step itself is not drawn, so its neighbours keep their strokes.
+int lineRun(vec2 uv, vec2 cell, vec2 own, out bool crest) {
+  const vec2 RUN[4] = vec2[4](vec2(1.0, 0.0), vec2(1.0, -1.0), vec2(0.0, 1.0), vec2(1.0, 1.0));
+  vec2 side[8];
+  int best = 0;
+  for (int i = 0; i < 4; i++) {
+    side[2 * i] = ridge(uv + RUN[i] * cell);
+    side[2 * i + 1] = ridge(uv - RUN[i] * cell);
+    if (side[2 * i].x + side[2 * i + 1].x > side[2 * best].x + side[2 * best + 1].x) best = i;
+  }
+  vec2 one = side[2 * ((best + 2) % 4)];
+  vec2 other = side[2 * ((best + 2) % 4) + 1];
+  bool depthStep = max(abs(one.y - own.y), abs(other.y - own.y)) > 0.06;
+  crest = depthStep || (own.x >= one.x && own.x > other.x);
+  return best;
 }
 
 int angleToStroke(vec2 grad, int baseLayer) {
@@ -231,7 +260,8 @@ void main() {
   vec3 u = dotsAt(src - vec2(0.0, stepUv.y));
   vec3 d = dotsAt(src + vec2(0.0, stepUv.y));
 
-  float line = max(max(c.g, 0.65 * max(max(l.g, r.g), max(u.g, d.g))), 0.16 * contour(src));
+  float own = max(c.g, 0.16 * contour(src));
+  float line = max(own, 0.65 * max(max(l.g, r.g), max(u.g, d.g)));
   float near = c.b;
   vec2 aux = mix(textureLod(uAuxA, src, 0.0).rg, textureLod(uAuxB, src, 0.0).rg, uMix);
   vec3 base = mix(textureLod(uColorA, src, 0.0).rgb, textureLod(uColorB, src, 0.0).rgb, uMix) + 0.03;
@@ -254,20 +284,40 @@ void main() {
   float scenery = uStaging * (1.0 - entity);
   ivec2 cell = ivec2(id);
   bool skipped = near < 0.35 && (cell.x + cell.y) % 2 != 0;
-  bool thinned = scenery > 0.5 && skipped && line < lineCut && glow < 0.25;
+  // Depth of field in glyphs: scenery behind the figures loses its fine contours and keeps only
+  // strong structure lines, so it reads as soft; light there stays a lit surface, not a few strokes.
+  float behind = scenery * smoothstep(0.04, 0.30, uCastNear - near);
+  float wash = scenery * smoothstep(0.55, 0.85, rawTone);
+  float sceneryCut = lineCut * (1.0 + 2.5 * behind);
+  tone = mix(tone, rawTone, wash);
+  bool thinned = scenery > 0.5 && skipped && line < sceneryCut && glow < 0.25 && wash < 0.3;
   bool moat = uPass < 0.5 && inMoat(entity, uv, 1.0 / uCellGrid);
+  // Clean: scenery is toned where the area around a cell carries light, not where single cells
+  // happen to pass the cut, so dim fields and stray glyphs in the dark become empty space.
+  float around = mix(textureLod(uDotsA, src, 3.0).r, textureLod(uDotsB, src, 3.0).r, uMix);
+  float areaTone = clamp((around - 0.5) * uContrast + 0.5 + uBrightness, 0.0, 1.0) * (1.0 - uDepth * 0.75 * backdrop);
+  // Just below the cut every other cell stays, so a lit field thins out instead of ending in a ragged edge.
+  bool sparse = areaTone < CLEAN_CUT - 0.07 || (cell.x + cell.y) % 2 != 0;
+  bool dim = uClean > 0.5 && entity < 0.5 && areaTone < CLEAN_CUT && sparse;
 
   vec2 grad = vec2((r.r - l.r) + 0.6 * (r.b - l.b), (d.r - u.r) + 0.6 * (d.b - u.b));
   int glyph = -1;
   float strokeBoost = 0.0;
+  bool crest = true;
+  int run = -1;
+  if (uCrisp > 0.5 && uPass < 0.5 && line >= fineCut) {
+    run = lineRun(src, 1.0 / uCellGrid, vec2(own, near), crest);
+    // Figures stay dense, drawn with every stroke; only things and scenery are reduced to clean lines.
+    crest = crest || actor > 0.4;
+  }
 
-  if (line >= lineCut && uPass < 0.5) {
-    glyph = angleToStroke(grad, 12);
+  if (line >= sceneryCut && crest && uPass < 0.5) {
+    glyph = run < 0 ? angleToStroke(grad, 12) : 12 + run;
     strokeBoost = 0.28 + 0.22 * smoothstep(lineCut, lineCut * 2.5, line);
-  } else if (line >= fineCut && (actor > 0.15 || near > 0.45) && uPass < 0.5) {
-    glyph = angleToStroke(grad, 16);
+  } else if (line >= fineCut && crest && (actor > 0.15 || near > 0.45) && uPass < 0.5) {
+    glyph = run < 0 ? angleToStroke(grad, 16) : 16 + run;
     strokeBoost = 0.16;
-  } else if (tone >= voidCut || glow > 0.08) {
+  } else if ((tone >= voidCut && !dim) || glow > 0.08) {
     float normT = clamp((tone - voidCut) / max(0.15, 0.96 - voidCut) + 0.35 * glow, 0.0, 0.999);
     // Keep flat far backdrops airy with light stipple glyphs while foreground & actors get full range.
     float maxRank = mix(5.0, 11.99, clamp(actor + 0.65 * near + glow, 0.0, 1.0));
@@ -305,15 +355,25 @@ void main() {
 
   vec3 hue = base / max(max(base.r, base.g), base.b);
   float grey = dot(hue, vec3(1.0 / 3.0));
+  // Vivid: what the story is about carries its full colour on a filled, lit body, and scenery
+  // steps back into dim, cool grey. Pale tints are left alone, so skin and a white dress stay as they are.
+  float vivid = uVivid * entity;
+  float chroma = max(max(hue.r, hue.g), hue.b) - min(min(hue.r, hue.g), hue.b);
+  float dyed = vivid * smoothstep(0.20, 0.55, chroma);
   hue = clamp(grey + 1.32 * (hue - grey), 0.0, 1.0);
-  vec3 tint = sceneryTint(mix(MONO_INK, mix(hue, vec3(1.0), 0.14), uColor), scenery);
+  // Away from white only until the weakest channel is used up, which keeps the hue.
+  hue = 1.0 - (1.0 - hue) * min(1.0 + 0.6 * dyed, 1.0 / max(1.0 - min(min(hue.r, hue.g), hue.b), 0.001));
+  vec3 dye = mix(MONO_INK, mix(hue, vec3(1.0), 0.14 * (1.0 - vivid)), uColor);
+  vec3 tint = sceneryTint(dye, scenery * (1.0 + 0.75 * uVivid));
 
-  float inkLevel = clamp(0.28 + 1.05 * tone + strokeBoost + 0.4 * glow, 0.0, 1.3) * (1.0 - 0.1 * scenery);
-  float bodyLevel = (0.10 + 0.16 * actor) * tone;
+  // A saturated colour is darker than a pale one of the same tone, so dyed areas get light back.
+  float lit = mix(tone, sqrt(tone), 0.5 * dyed);
+  float inkLevel = clamp(0.28 + 1.05 * lit + strokeBoost + 0.4 * glow, 0.0, 1.3) * (1.0 - (0.1 + 0.12 * uVivid) * scenery);
+  float bodyLevel = (0.10 + (0.16 + 0.16 * uVivid) * actor + 0.12 * wash) * lit;
   vGlyph = glyph;
   vInk = tint * inkLevel * focus * (1.0 - 0.45 * uScatter);
   vBody = mix(vec3(0.008, 0.008, 0.014), tint * bodyLevel * focus, 1.0 - 0.5 * uScatter);
-  vGlow = (0.08 + 1.15 * glow + 0.35 * strokeBoost) * focus;
+  vGlow = (0.08 + 1.15 * glow + 0.35 * strokeBoost + 0.25 * wash) * focus;
 }`;
 
 export const ASCII_FS = `#version 300 es
