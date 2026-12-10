@@ -150,6 +150,7 @@ function tick(now: number): void {
       playing.shown = a;
     }
     renderer.render(at - a, options, now / 1000, scatter);
+    mark("drawn", "true");
   }
   requestAnimationFrame(tick);
 }

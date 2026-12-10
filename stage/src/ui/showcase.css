@@ -55,7 +55,8 @@ body[data-stage="beside"] #stage {
   transform: translateX(17vw) scale(0.68);
 }
 
-body[data-stage="veiled"] #stage {
+body[data-stage="veiled"] #stage,
+body:not([data-drawn]) #stage {
   opacity: 0;
 }
 
