@@ -26,7 +26,8 @@ one passage per picture. Nothing on the page is computed, it is the film as the 
 | ![Listening at the door](docs/img/door.jpg) | ![If someone opened the door](docs/img/answer.jpg) |
 
 To open it locally, start the stage (see below) and go to `http://localhost:5173/showcase.html`.
-`npm --prefix stage run site -- OUT_DIR` builds it as a static site.
+`npm --prefix stage run site -- OUT_DIR` builds it as a static site from the packed story in
+`stage/story`, which is also what the host does on every push.
 
 ## How it works
 

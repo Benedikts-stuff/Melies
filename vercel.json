@@ -1,0 +1,6 @@
+{
+  "framework": null,
+  "installCommand": "npm --prefix stage ci",
+  "buildCommand": "npm --prefix stage run site -- ../dist",
+  "outputDirectory": "dist"
+}
