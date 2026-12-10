@@ -141,6 +141,14 @@ body[data-view="live"] #playhead {
   text-wrap: balance;
 }
 
+/* A passage that was read aloud is shown by its first three lines. */
+#caption {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
 #hint {
   color: var(--dim);
   transition: opacity 0.8s;
