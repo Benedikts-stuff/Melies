@@ -210,12 +210,14 @@ body[data-state="off"] #talk {
   opacity: 0.3;
 }
 
-body[data-state="listening"] #talk {
+body[data-state="listening"] #talk,
+body[data-state="reading"] #talk {
   background: var(--ember);
   border-color: var(--ember);
 }
 
-body[data-state="listening"] #talk::after {
+body[data-state="listening"] #talk::after,
+body[data-state="reading"] #talk::after {
   animation: ring 1.2s ease-out infinite;
 }
 

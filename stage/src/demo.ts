@@ -7,7 +7,7 @@ import { Ambience } from "./sound";
 import { Steady } from "./steady";
 import "./ui/demo.css";
 
-type State = "off" | "ready" | "listening" | "thinking";
+type State = "off" | "ready" | "listening" | "reading" | "thinking";
 
 interface Film {
   buffer: FrameBuffer<LayerFrame>;
@@ -26,11 +26,14 @@ interface Timeline {
 const options: StageOptions = { ...FILM_LOOK };
 
 const RETRY_MS = 2000;
+/** A press shorter than this is a tap, which opens the microphone or asks for a picture. */
+const TAP_MS = 350;
 const HINTS: Record<State | "mute", string> = {
   off: "the projector is off",
-  ready: "hold space and tell a story · enter to type",
+  ready: "tap space to read aloud · hold space to tell · enter to type",
   mute: "press enter and type a story",
   listening: "listening",
+  reading: "listening · tap space for a picture · esc to stop",
   thinking: "",
 };
 
@@ -50,6 +53,8 @@ let captioned = "";
 let waiting = 0;
 const ambience = new Ambience();
 let mic: MediaStream | null = null;
+/** The microphone stays open and a tap films the passage read since the last one. */
+let reading = false;
 let told = false;
 let scatter = 1;
 let scatterTarget = 1;
@@ -126,7 +131,12 @@ function bindReel(): void {
   setInterval(async () => {
     const reply = await fetch("/live/timeline").catch(() => null);
     if (!reply?.ok) return;
-    timeline = (await reply.json()) as Timeline;
+    const reported = (await reply.json()) as Timeline;
+    const shot = reported.chapters.at(-1);
+    // A new shot is shown as soon as it arrives, not after the frames the stage still holds in store.
+    const live = document.body.dataset.view === "live" && reported.chapters.length > timeline.chapters.length;
+    if (film && shot && !shot.rest && live) film.buffer.skipTo(shot.start - film.first);
+    timeline = reported;
     reel.toggleAttribute("hidden", timeline.frames === 0);
 
     const starts = timeline.chapters.map((c) => c.start);
@@ -138,7 +148,7 @@ function bindReel(): void {
       part.style.flex = `${Math.max(1, length)} 0 0`;
       part.classList.toggle("rest", timeline.chapters[i].rest);
     });
-  }, 1000);
+  }, 250);
 
   reel.addEventListener("pointerdown", (e) => {
     const box = reel.getBoundingClientRect();
@@ -253,7 +263,7 @@ async function show(text: string): Promise<void> {
 
 interface Heard {
   heard: string;
-  intent?: "advance" | "revise" | "undo";
+  intent?: "advance" | "revise" | "undo" | "written";
   narration?: string;
 }
 
@@ -261,7 +271,7 @@ interface Heard {
 async function say(body: Blob | string): Promise<void> {
   // Sentences may follow each other at once: the server works through them in order.
   waiting += 1;
-  setState("thinking");
+  if (!reading) setState("thinking");
   const reply = await fetch("/live/say", { method: "POST", body }).catch(() => null);
   const answer = reply?.ok ? ((await reply.json()) as Heard) : null;
   told ||= Boolean(answer?.heard);
@@ -271,9 +281,11 @@ async function say(body: Blob | string): Promise<void> {
 
   scatterTarget = 0.18;
   setTimeout(() => (scatterTarget = 0), 220);
-  if (answer.intent === "revise" || answer.intent === "undo") {
-    // A note to the director is not part of the story: it shows briefly and leaves the caption alone.
-    hint.textContent = `${answer.intent === "undo" ? "↶" : "↻"} ${answer.heard}`;
+  const note = { advance: "", revise: "↻", undo: "↶", written: "›" }[answer.intent ?? "advance"];
+  if (note) {
+    // A note to the director or a shot written by hand is not part of the story: it shows briefly and
+    // leaves the caption alone.
+    hint.textContent = `${note} ${answer.heard}`;
     setTimeout(() => setState(document.body.dataset.state as State), 4000);
   } else if (!answer.narration) {
     void show((captioned = answer.heard));
@@ -281,26 +293,51 @@ async function say(body: Blob | string): Promise<void> {
   if (document.body.dataset.view === "past") jump(null);
 }
 
-/** Space (or the dot) held records the narrator; Enter opens a line to type instead. */
+/**
+ * Space (or the dot) held records the narrator. A tap opens the microphone instead: it stays open
+ * while a passage is read, and every further tap films what was read since the last one. Escape
+ * closes it, Enter opens a line to type.
+ */
 function bindNarrator(): void {
   const talk = document.querySelector<HTMLButtonElement>("#talk")!;
   const typed = document.querySelector<HTMLInputElement>("#say")!;
   let recorder: MediaRecorder | null = null;
+  let pressed = 0;
 
-  const start = (): void => {
-    if (recorder || !mic || document.body.dataset.state === "off") return;
+  const record = (): void => {
     const chunks: Blob[] = [];
-    const next = new MediaRecorder(mic);
+    const next = new MediaRecorder(mic!);
     next.ondataavailable = (e) => chunks.push(e.data);
     next.onstop = () => void say(new Blob(chunks, { type: next.mimeType }));
     next.start();
     recorder = next;
+  };
+  const start = (): void => {
+    pressed = performance.now();
+    if (reading) {
+      // The passage read so far becomes a picture, and the microphone keeps listening.
+      recorder?.stop();
+      record();
+    }
+    if (recorder || !mic || document.body.dataset.state === "off") return;
+    record();
     setState("listening");
   };
   const stop = (): void => {
-    if (recorder && waiting === 0) setState("ready");
-    recorder?.stop();
+    if (!recorder || reading) return;
+    reading = performance.now() - pressed < TAP_MS;
+    if (reading) return setState("reading");
+    if (waiting === 0) setState("ready");
+    recorder.stop();
     recorder = null;
+  };
+  const close = (): void => {
+    if (!reading || !recorder) return;
+    reading = false;
+    recorder.onstop = null;
+    recorder.stop();
+    recorder = null;
+    setState(waiting === 0 ? "ready" : "thinking");
   };
 
   talk.addEventListener("pointerdown", start);
@@ -310,6 +347,7 @@ function bindNarrator(): void {
     if (e.target === typed) return;
     if (e.code === "Space" && !e.repeat) start();
     if (e.code === "Space" || e.key === "Enter") e.preventDefault();
+    if (e.key === "Escape") close();
     if (e.key === "Enter") typed.focus();
   });
   window.addEventListener("keyup", (e) => {

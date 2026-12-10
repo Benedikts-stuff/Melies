@@ -58,3 +58,22 @@ test("a chapter shorter than the prebuffer still plays once the stream pauses", 
   for (let tick = 0; tick < 60 * 2; tick++) shown(buffer);
   assert.equal(shown(buffer), 7);
 });
+
+test("skips to a new shot once it has arrived and refills the queue at a slower pace", () => {
+  const buffer = new FrameBuffer<number>(FPS, 1);
+  for (let n = 0; n < 24; n++) buffer.push(n);
+  for (let tick = 0; tick < 30; tick++) shown(buffer);
+
+  buffer.skipTo(30);
+  const before = shown(buffer)!;
+  assert.ok(before < 24, "plays on until the shot is there");
+
+  for (let n = 24; n < 42; n++) buffer.push(n);
+  const start = shown(buffer)!;
+  assert.ok(start >= 30 && start < 31);
+  assert.ok(Math.abs(shown(buffer)! - start - 0.85 * FPS * TICK) < 1e-9, "slower while the queue is short");
+
+  for (let n = 42; n < 60; n++) buffer.push(n);
+  const refilled = shown(buffer)!;
+  assert.ok(Math.abs(shown(buffer)! - refilled - FPS * TICK) < 1e-9, "full speed once it has refilled");
+});

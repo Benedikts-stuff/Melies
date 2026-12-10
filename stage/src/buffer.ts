@@ -6,6 +6,8 @@ export interface Blend<T> {
 }
 
 const IDLE_START = 0.5;
+/** Playback speed after a skip, until the queue has refilled. */
+const CATCH_UP = 0.85;
 
 /**
  * Jitter buffer for a live frame stream.
@@ -24,6 +26,8 @@ export class FrameBuffer<T> {
   consumed = 0;
   private idle = 0;
   private playing = false;
+  private target = 0;
+  private rate = 1;
 
   constructor(fps: number, prebufferSeconds = 2.5) {
     this.fps = fps;
@@ -35,12 +39,28 @@ export class FrameBuffer<T> {
     this.idle = 0;
   }
 
+  /**
+   * Continues at frame `index` of the stream as soon as it has arrived and leaves out what is queued
+   * before it. The skip empties the queue, so playback runs a little slow until it has refilled.
+   */
+  skipTo(index: number): void {
+    this.target = index;
+  }
+
   /** Advances playback by `dt` seconds; null until the first frame has arrived. */
   advance(dt: number): Blend<T> | null {
     this.idle += dt;
+    const skip = this.target - this.consumed;
+    if (skip > this.position && skip < this.queue.length) {
+      this.queue.splice(0, skip);
+      this.consumed += skip;
+      this.position = 0;
+      this.rate = CATCH_UP;
+    }
     const ahead = this.queue.length - 1 - this.position;
     if (!this.playing) this.playing = ahead >= this.prebuffer || (ahead > 0 && this.idle > IDLE_START);
-    if (this.playing) this.position += dt * this.fps;
+    if (ahead >= this.prebuffer) this.rate = 1;
+    if (this.playing) this.position += dt * this.fps * this.rate;
 
     if (this.position >= this.queue.length - 1) {
       this.position = Math.max(0, this.queue.length - 1);
