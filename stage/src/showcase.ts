@@ -16,6 +16,14 @@ const DISSOLVE = 0.7;
 const DISSOLVE_MS = 450;
 /** Smallest cell on screen, in CSS pixels, at which a character still reads as a character. */
 const GLYPH_PX = 8;
+/** The page scrolls by itself: a sentence at this many characters a second, ... */
+const READ_CPS = 26;
+/** ... a rest of this many seconds once its picture stands, ... */
+const REST_S = 3;
+/** ... and elsewhere this share of the window height a second. */
+const DRIFT = 0.12;
+/** Seconds after the viewer's own scrolling until the page moves on again. */
+const RESUME_S = 2.5;
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const options: StageOptions = { ...FILM_LOOK };
@@ -25,6 +33,7 @@ const writtenPart = document.querySelector<HTMLElement>("#written")!;
 const unwrittenPart = document.querySelector<HTMLElement>("#unwritten")!;
 const hint = document.querySelector<HTMLElement>("#hint")!;
 const ticks = document.querySelector<HTMLElement>("#chapters")!;
+const pause = document.querySelector<HTMLButtonElement>("#pause")!;
 
 let chapters: Chapter[] = [];
 let sections: HTMLElement[] = [];
@@ -37,6 +46,7 @@ let cutting = false;
 let clock = 0;
 let scatter = 1;
 let last = performance.now();
+const stroll = { on: !calm, to: 0, seen: 0, wait: RESUME_S, rested: -1, rest: 0 };
 
 function fitCanvas(): void {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -110,7 +120,7 @@ function narrate(index: number, share: number): void {
 }
 
 /** Reads the scroll position: which section poses the stage, which sentence, which picture. */
-function follow(): { pose: number; turn: number } {
+function follow(): { pose: number; turn: number; index: number; share: number; height: number } {
   const { section, progress } = place();
   const index = section.dataset.chapter === undefined ? -1 : Number(section.dataset.chapter);
   const share = calm ? 1 : (progress - WRITE[0]) / (WRITE[1] - WRITE[0]);
@@ -128,13 +138,50 @@ function follow(): { pose: number; turn: number } {
   return {
     pose: unformed ? UNFORMED : Number(section.dataset.scatter ?? 0),
     turn: Number(section.dataset.turn ?? 0) + (calm ? 0 : (progress - 0.5) * SWING),
+    index,
+    share,
+    height: section.offsetHeight,
   };
+}
+
+/**
+ * Scrolls the page on by itself: through a sentence at reading pace, a rest once its picture
+ * stands, a slow drift everywhere else. Whoever scrolls takes over, and the page moves on a moment
+ * after they stop.
+ */
+function wander(dt: number, index: number, share: number, height: number): void {
+  if (!playing) return;
+  if (Math.abs(window.scrollY - stroll.seen) > 1) stroll.wait = RESUME_S;
+  stroll.wait = Math.max(0, stroll.wait - dt);
+  if (!stroll.on || stroll.wait > 0) {
+    stroll.to = stroll.seen = window.scrollY;
+    return;
+  }
+
+  let pace = DRIFT * window.innerHeight;
+  if (index >= 0 && share >= 0 && share < 1) {
+    pace = ((WRITE[1] - WRITE[0]) * height) / Math.max(1.5, chapters[index].text.length / READ_CPS);
+  } else if (index >= 0 && share >= 1 && stroll.rested !== index) {
+    stroll.rest += dt;
+    pace = 0;
+    if (stroll.rest >= REST_S) [stroll.rested, stroll.rest] = [index, 0];
+  }
+  stroll.to = Math.min(stroll.to + pace * dt, document.documentElement.scrollHeight - window.innerHeight);
+  window.scrollTo({ top: stroll.to, behavior: "instant" });
+  stroll.seen = window.scrollY;
+}
+
+function setStroll(on: boolean): void {
+  stroll.on = on;
+  pause.textContent = on ? "pause" : "play";
+  pause.setAttribute("aria-pressed", String(!on));
 }
 
 function tick(now: number): void {
   const dt = (now - last) / 1000;
   last = now;
-  const { pose, turn } = follow();
+  const { pose, turn, index, share, height } = follow();
+  wander(Math.min(dt, 0.1), index, share, height);
   const target = cutting ? Math.max(pose, DISSOLVE) : pose;
   scatter += (target - scatter) * Math.min(1, dt * (target > scatter ? 6 : 1.8));
   options.orbit = [options.orbit[0] + (turn - options.orbit[0]) * Math.min(1, dt * 3), 0];
@@ -176,6 +223,13 @@ async function main(): Promise<void> {
   layOut();
   fitCanvas();
   window.addEventListener("resize", fitCanvas);
+  setStroll(stroll.on);
+  pause.addEventListener("click", () => setStroll(!stroll.on));
+  window.addEventListener("keydown", (e) => {
+    if (e.code !== "Space") return;
+    e.preventDefault();
+    setStroll(!stroll.on);
+  });
   if (chapters.length) void clipOf(0);
   requestAnimationFrame(tick);
 }

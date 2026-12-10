@@ -29,6 +29,7 @@ await build({
 renameSync(`${out}/showcase.html`, `${out}/index.html`);
 cpSync("public/fonts", `${out}/fonts`, { recursive: true });
 cpSync("public/favicon.svg", `${out}/favicon.svg`);
+cpSync("public/og.png", `${out}/og.png`);
 mkdirSync(`${out}/story`, { recursive: true });
 
 const { chapters } = JSON.parse(readFileSync(`${story}/story.json`, "utf8"));

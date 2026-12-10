@@ -119,6 +119,26 @@ p {
   letter-spacing: 0.02em;
 }
 
+#pause {
+  position: fixed;
+  left: 32px;
+  bottom: 26px;
+  z-index: 2;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  letter-spacing: 0.32em;
+  cursor: pointer;
+  transition: color 0.3s;
+}
+
+#pause:hover,
+#pause:focus-visible {
+  color: var(--ink);
+}
+
 .cue {
   position: absolute;
   inset: auto 0 34px;

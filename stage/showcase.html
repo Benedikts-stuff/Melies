@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Méliès turns a told story into a living film drawn with text characters." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://melies-orcin.vercel.app/" />
+    <meta property="og:title" content="Méliès" />
+    <meta property="og:description" content="Tell a story and watch it become a film drawn with text characters." />
+    <meta property="og:image" content="https://melies-orcin.vercel.app/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <title>Méliès</title>
   </head>
@@ -24,11 +32,12 @@
       <p class="how"><i id="talk"></i><span id="hint"></span></p>
     </div>
     <div id="chapters" aria-hidden="true"></div>
+    <button id="pause" type="button" title="Space">pause</button>
 
     <main>
       <section id="top" class="hero" data-stage="aside" data-film="0">
         <h1>Tell a story.<br />Watch it become a film<br />made of characters.</h1>
-        <p class="cue">scroll</p>
+        <p class="cue">it scrolls by itself</p>
       </section>
 
       <div id="story"></div>
