@@ -48,7 +48,7 @@ let cutting = false;
 let clock = 0;
 let scatter = 1;
 let last = performance.now();
-const stroll = { on: !calm, to: 0, seen: 0, wait: RESUME_S, pace: 0 };
+const stroll = { on: false, to: 0, seen: 0, wait: 0, pace: 0 };
 
 function fitCanvas(): void {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -145,8 +145,8 @@ function follow(): { pose: number; turn: number } {
 }
 
 /**
- * Scrolls the page on by itself at one steady pace. Whoever scrolls takes over, and the page picks
- * up speed again a moment after they stop.
+ * Scrolls the page on by itself at one steady pace, once the viewer has started it with space or a
+ * click. Whoever scrolls takes over, and the page picks up speed again a moment after they stop.
  */
 function wander(dt: number): void {
   if (!playing) return;
@@ -224,7 +224,10 @@ async function main(): Promise<void> {
   fitCanvas();
   window.addEventListener("resize", fitCanvas);
   setStroll(stroll.on);
-  pause.addEventListener("click", () => setStroll(!stroll.on));
+  window.addEventListener("click", (e) => {
+    const link = e.target instanceof Element && e.target.closest("a");
+    if (e.button === 0 && !link) setStroll(!stroll.on);
+  });
   window.addEventListener("keydown", (e) => {
     if (e.code !== "Space") return;
     e.preventDefault();
