@@ -40,8 +40,22 @@ words in the present tense, saying who is seen, what they do, where, the light, 
 movement. The video model has no memory, so describe every visible character again with the \
 same fixed look from `world.characters` each time, and keep place and palette unless the story \
 moves. Describe only what a camera can see: no dialogue, sound, written text or inner thoughts. \
-Do not name an art style, one is added afterwards. For "revise", rewrite the current shot with \
-the change applied. For "undo", repeat the current shot.
+Do not name an art style, one is added afterwards, and write only what is seen, no remarks \
+about the shot itself. For "revise", rewrite the current shot with the change applied. For \
+"undo", repeat the current shot.
+
+Reduce every shot to what the narrator's sentence is about. The film is shown as a coarse \
+picture built from text characters, about 200 by 120 cells, so only large, simple shapes can be \
+read and small things turn into noise. First decide what the subject of the sentence is: the \
+people, things or place it names. A character the narrator mentions for the first time \
+appears in that very shot, next to the characters the sentence connects them with. The subject \
+must be seen, also when the sentence only says it is dreamed of, remembered or feared: then the \
+film cuts to it. The subject fills the frame: figures in a medium shot or \
+closer, a face when the sentence is about a feeling, a place as one large shape in a wide shot. \
+Everything else is reduced: a plain, quiet background with one or two clear elements that say \
+where we are (a window, a table, a horizon), lit so the subject stands out from it, and no \
+crowds, clutter, small props, patterned surfaces or busy backgrounds. One clear action, and a \
+slow camera movement or none.
 
 Write `rest_prompt`: the same shot a few seconds later, when what the narrator described has \
 happened and the scene has come to rest. Say where everyone and everything now is, staying \
@@ -54,7 +68,9 @@ language the narrator speaks. For "revise" and "undo" leave it empty.
 
 Choose `transition`: "continuous" when the shot carries on in the same place, "hard_cut" for a \
 new place or time, "match_cut" when a shape or movement links two places, "dissolve" for a \
-passage of time or a dream.
+passage of time or a dream. A continuous shot grows out of the picture on screen, which keeps \
+its place and figures; only the other three start a new picture, so choose one of them \
+whenever the place changes.
 
 Return the whole world after this beat: every character that has appeared, each with a short \
 fixed description of their look (age, build, hair, clothes, colors), and the current setting, \
@@ -68,9 +84,9 @@ SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "intent": {"type": "string", "enum": [intent.value for intent in Intent]},
+        "transition": {"type": "string", "enum": [cut.value for cut in Transition]},
         "visual_prompt": _TEXT,
         "rest_prompt": _TEXT,
-        "transition": {"type": "string", "enum": [cut.value for cut in Transition]},
         "clean_narration": _TEXT,
         "characters": {
             "type": "array",
@@ -92,11 +108,12 @@ SCHEMA: dict[str, Any] = {
 
 # The shot comes first in `SCHEMA`, so a streamed answer can be filmed before it is complete.
 _SHOT = re.compile(
-    r'"intent"\s*:\s*"(?P<intent>\w+)".*?"visual_prompt"\s*:\s*(?P<prompt>"(?:[^"\\]|\\.)*")',
+    r'"intent"\s*:\s*"(?P<intent>\w+)".*?"transition"\s*:\s*"(?P<transition>\w+)".*?'
+    r'"visual_prompt"\s*:\s*(?P<prompt>"(?:[^"\\]|\\.)*")',
     re.DOTALL,
 )
 
-OnShot = Callable[[Intent, str], None]
+OnShot = Callable[[Intent, Transition, str], None]
 
 
 class BrainError(RuntimeError):
@@ -139,7 +156,7 @@ class StoryBrain:
     ) -> Direction:
         """Decides what `utterance` means for the film that `timeline` describes.
 
-        `on_shot` is called once with the intent and the visual prompt as soon as they are
+        `on_shot` is called once with intent, transition and visual prompt as soon as they are
         known, which for a streaming brain is well before the rest of the answer.
         """
         world = _current_world(timeline)
@@ -158,14 +175,15 @@ class StoryBrain:
 
         def glimpse(text: str) -> None:
             shot = _SHOT.search(text)
-            if shot and on_shot and not shown and shot["intent"] in set(Intent):
+            known = shot and shot["intent"] in set(Intent) and shot["transition"] in set(Transition)
+            if shot and known and on_shot and not shown:
                 shown.append(json.loads(shot["prompt"]))
-                on_shot(Intent(shot["intent"]), shown[0])
+                on_shot(Intent(shot["intent"]), Transition(shot["transition"]), shown[0])
 
         answer = self.ask(json.dumps(request, ensure_ascii=False), glimpse)
         direction = self._direction(answer, world)
         if on_shot and not shown:
-            on_shot(direction.intent, direction.visual_prompt)
+            on_shot(direction.intent, direction.transition, direction.visual_prompt)
         return direction
 
     @staticmethod
@@ -211,7 +229,7 @@ class EchoBrain(StoryBrain):
             world=_current_world(timeline),
         )
         if on_shot:
-            on_shot(direction.intent, direction.visual_prompt)
+            on_shot(direction.intent, direction.transition, direction.visual_prompt)
         return direction
 
 

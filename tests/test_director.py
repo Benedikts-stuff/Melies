@@ -22,9 +22,9 @@ from melies.brain.state import Intent, StoryTimeline, Transition, WorldState
 def _answer(**changes: Any) -> dict[str, Any]:
     answer = {
         "intent": "advance",
+        "transition": "continuous",
         "visual_prompt": "A red fox runs through deep snow, the camera tracks alongside.",
         "rest_prompt": "A red fox stands still in deep snow, its breath steaming.",
-        "transition": "continuous",
         "clean_narration": "Ein Fuchs läuft durch den Schnee.",
         "characters": [{"name": "fox", "look": "small red fox, white tail tip"}],
         "setting": "snowy forest",
@@ -108,26 +108,26 @@ class FakeStream:
 def test_claude_brain_streams_and_shows_the_shot_before_the_answer_ends() -> None:
     calls: list[dict[str, Any]] = []
     stops = ["end_turn", "refusal"]
-    answer = _answer(visual_prompt='A fox says "hi" in the snow.')
-    seen: list[tuple[Intent, str, int]] = []
+    answer = _answer(visual_prompt='A fox says "hi" in the snow.', transition="hard_cut")
+    seen: list[tuple[Intent, Transition, str, int]] = []
 
     def stream(**kwargs: Any) -> FakeStream:
         calls.append(kwargs)
         return FakeStream(json.dumps(answer), stops.pop(0))
 
-    def on_shot(intent: Intent, prompt: str) -> None:
-        seen.append((intent, prompt, len(calls)))
+    def on_shot(intent: Intent, transition: Transition, prompt: str) -> None:
+        seen.append((intent, transition, prompt, len(calls)))
 
     brain = ClaudeBrain(client=SimpleNamespace(messages=SimpleNamespace(stream=stream)))
     direction = brain.direct("a fox", StoryTimeline(WorldState()), on_shot)
 
-    assert seen == [(Intent.ADVANCE, 'A fox says "hi" in the snow.', 1)]
+    assert seen == [(Intent.ADVANCE, Transition.HARD_CUT, 'A fox says "hi" in the snow.', 1)]
     assert direction.clean_narration == "Ein Fuchs läuft durch den Schnee."
     assert direction.rest_prompt == "A red fox stands still in deep snow, its breath steaming."
     assert calls[0]["model"] == CLAUDE_MODEL
     assert calls[0]["system"] == SYSTEM
     assert calls[0]["output_config"]["format"] == {"type": "json_schema", "schema": SCHEMA}
-    assert list(SCHEMA["properties"])[:2] == ["intent", "visual_prompt"]
+    assert list(SCHEMA["properties"])[:3] == ["intent", "transition", "visual_prompt"]
     with pytest.raises(BrainError):
         brain.direct("a fox", StoryTimeline(WorldState()))
 

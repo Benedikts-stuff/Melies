@@ -43,7 +43,7 @@ from melies.brain.director import (
     LocalBrain,
     StoryBrain,
 )
-from melies.brain.state import Intent, StoryTimeline, WorldState
+from melies.brain.state import Intent, StoryTimeline, Transition, WorldState
 from melies.picasscii import PicassciiDecoder
 from melies.picasscii.decoder import LayerSurface
 from melies.picasscii.frames import BYTES_PER_CELL, LayerFrame, header_bytes, read_mlf
@@ -61,13 +61,23 @@ MAX_LATENTS = (
 )
 
 
+def cuts(intent: Intent, transition: Transition) -> bool:
+    """Whether a shot starts a new picture instead of growing out of the one on screen.
+
+    A REVISE always does: inside a running take the figures keep their look whatever the prompt
+    says, so "she is older" only shows in a new one.
+    """
+    moved = intent is Intent.ADVANCE and transition is not Transition.CONTINUOUS
+    return moved or intent is Intent.REVISE
+
+
 class Narration:
     """The story so far; its last chapter is the shot of the running film."""
 
     def __init__(self, brain: StoryBrain) -> None:
         self.brain = brain
         self.timeline = StoryTimeline(WorldState())
-        self.turns, self.shot, self.rewind = 0, "", False
+        self.turns, self.shot, self.rewind, self.fresh = 0, "", False, False
         self.beats, self.rest, self.cut_at = 0, "", 0
         self.captions: dict[int, tuple[str, str, bool]] = {}
         self.marks: list[tuple[int, int]] = []
@@ -88,7 +98,8 @@ class Narration:
                 direction.apply(utterance, self.timeline)
                 chapters = self.timeline.chapters
                 shot = chapters[-1].visual_prompt if chapters else self.shot
-                self.cut(shot, direction.intent is not Intent.ADVANCE)
+                fresh = cuts(direction.intent, direction.transition)
+                self.cut(shot, direction.intent is not Intent.ADVANCE, fresh)
                 self.beats += 1
                 self.rest = "" if direction.intent is Intent.UNDO else direction.rest_prompt
                 if chapters:
@@ -96,17 +107,17 @@ class Narration:
                     self.captions[self.turns] = last.clean_narration, last.world.mood, False
         return direction
 
-    def preview(self, intent: Intent, shot: str) -> None:
+    def preview(self, intent: Intent, transition: Transition, shot: str) -> None:
         """Starts the new shot while the brain is still writing the rest of its answer."""
         if intent is not Intent.UNDO:  # an undone beat falls back to a shot only the timeline knows
             with self.changed:
                 self.rest = ""
-                self.cut(shot, intent is Intent.REVISE)
+                self.cut(shot, intent is Intent.REVISE, cuts(intent, transition))
 
-    def cut(self, shot: str, rewind: bool) -> None:
+    def cut(self, shot: str, rewind: bool, fresh: bool = False) -> None:
         """Makes `shot` the running one; the caller holds `changed`."""
         if shot != self.shot:
-            self.turns, self.shot, self.rewind = self.turns + 1, shot, rewind
+            self.turns, self.shot, self.rewind, self.fresh = self.turns + 1, shot, rewind, fresh
             self.cut_at = self.frames()
             self.changed.notify_all()
 
@@ -123,12 +134,13 @@ class Narration:
             marks.append({"start": at, "text": text, "mood": mood, "rest": rest})
         return {"frames": self.frames(), "chapters": marks}
 
-    def prompt(self) -> tuple[int, str, bool]:
-        """Waits for the first shot, then returns ``(turns so far, prompt, rewind)``.
+    def prompt(self) -> tuple[int, str, bool, bool]:
+        """Waits for the first shot, then returns ``(turns so far, prompt, rewind, fresh)``.
 
         `rewind` says that the last turn was a REVISE or UNDO, whose rejected take the film
-        must not build on. Once a beat has been acted out for `ACTION_S`, the shot changes to
-        its resting version (silence is calm ambient life, not a loop of the action).
+        must not build on; `fresh` that the director cut to a new picture. Once a beat has been
+        acted out for `ACTION_S`, the shot changes to its resting version (silence is calm
+        ambient life, not a loop of the action).
         """
         with self.changed:
             self.changed.wait_for(lambda: bool(self.shot))
@@ -137,7 +149,7 @@ class Narration:
                 self.cut(self.rest, False)
                 self.captions[self.turns] = text, mood, True
                 self.rest = ""
-            return self.turns, f"{self.shot} {STYLE}", self.rewind
+            return self.turns, f"{self.shot} {STYLE}", self.rewind, self.fresh
 
 
 class Hub:
@@ -178,10 +190,12 @@ class Hub:
 
 
 def film(pipeline: torch.nn.Module, narration: Narration) -> Iterator[torch.Tensor]:
-    """One endless LongLive take as blocks of ``(1, 16, BLOCK, h, w)`` latents.
+    """One LongLive take as blocks of ``(1, 16, BLOCK, h, w)`` latents.
 
     The loop of LongLive's ``InteractiveCausalInferencePipeline.inference`` without a fixed
-    length: the prompt is read before every block instead of at planned frames.
+    length: the prompt is read before every block instead of at planned frames. The take ends
+    when the director cuts: LongLive keeps a take's opening frames in its memory for good, so a
+    new place only appears in a new take.
     """
     tokens = LIVE[0] * LIVE[1] // 4  # 2x2 patches; LongLive hard-codes 1560
     pipeline.frame_seq_length = tokens
@@ -198,7 +212,9 @@ def film(pipeline: torch.nn.Module, narration: Narration) -> Iterator[torch.Tens
     steps = pipeline.denoising_step_list
     heard, condition, opened = 0, None, 0
     for start in range(0, MAX_LATENTS, BLOCK):
-        count, prompt, rewind = narration.prompt()
+        count, prompt, rewind, fresh = narration.prompt()
+        if count != heard and fresh and start:
+            return
         if count != heard:
             narration.filmed(count)
             heard, condition = count, pipeline.text_encoder(text_prompts=[prompt])
