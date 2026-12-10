@@ -148,7 +148,8 @@ p {
   animation: breathe 3.2s ease-in-out infinite;
 }
 
-body:not([data-chapter=""]) .cue {
+body:not([data-chapter=""]) .cue,
+body[data-played] .cue {
   visibility: hidden;
 }
 

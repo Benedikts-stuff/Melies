@@ -42,6 +42,7 @@ let sections: HTMLElement[] = [];
 let atlas: WebGLTexture | null = null;
 let renderer: StageRenderer | null = null;
 const clips = new Map<number, Promise<MlfClip>>();
+const loaded = new Set<number>();
 let playing: { clip: MlfClip; shown: number } | null = null;
 let wanted = -1;
 let cutting = false;
@@ -57,7 +58,11 @@ function fitCanvas(): void {
 }
 
 function clipOf(index: number): Promise<MlfClip> {
-  if (!clips.has(index)) clips.set(index, loadClip(STORY, chapters[index]));
+  if (!clips.has(index)) {
+    const clip = loadClip(STORY, chapters[index]);
+    clips.set(index, clip);
+    void clip.then(() => loaded.add(index));
+  }
   return clips.get(index)!;
 }
 
@@ -83,7 +88,7 @@ async function cut(index: number): Promise<void> {
   playing = { clip, shown: -1 };
   clock = 0;
   cutting = false;
-  if (index + 1 < chapters.length) void clipOf(index + 1);
+  mark("film", String(index));
 }
 
 /** The section at the middle of the window, and how far the page has scrolled through it (0 to 1). */
@@ -157,7 +162,10 @@ function wander(dt: number): void {
     return;
   }
 
-  stroll.pace += (DRIFT * window.innerHeight - stroll.pace) * Math.min(1, dt * 2);
+  // While the picture the page has asked for is still on its way, the page waits for it, so the
+  // next sentence never starts under a picture that is not there yet.
+  const pace = wanted >= 0 && !loaded.has(wanted) ? 0 : DRIFT * window.innerHeight;
+  stroll.pace += (pace - stroll.pace) * Math.min(1, dt * 2);
   stroll.to = Math.min(stroll.to + stroll.pace * dt, document.documentElement.scrollHeight - window.innerHeight);
   window.scrollTo({ top: stroll.to, behavior: "instant" });
   stroll.seen = window.scrollY;
@@ -165,6 +173,7 @@ function wander(dt: number): void {
 
 function setStroll(on: boolean): void {
   stroll.on = on;
+  if (on) mark("played", "true");
   pause.textContent = on ? "pause" : "play";
   pause.setAttribute("aria-pressed", String(!on));
 }
@@ -218,11 +227,7 @@ function layOut(): void {
 }
 
 async function main(): Promise<void> {
-  atlas = buildAtlas(gl, ASCII_GLYPHS, await loadFont("fonts/DejaVuSansMono.ttf"));
-  chapters = await loadStory(STORY).catch(() => []);
-  layOut();
-  fitCanvas();
-  window.addEventListener("resize", fitCanvas);
+  // Bound before anything is loaded, so an early click or key is not lost.
   setStroll(stroll.on);
   window.addEventListener("click", (e) => {
     const link = e.target instanceof Element && e.target.closest("a");
@@ -233,7 +238,13 @@ async function main(): Promise<void> {
     e.preventDefault();
     setStroll(!stroll.on);
   });
-  if (chapters.length) void clipOf(0);
+  atlas = buildAtlas(gl, ASCII_GLYPHS, await loadFont("fonts/DejaVuSansMono.ttf"));
+  chapters = await loadStory(STORY).catch(() => []);
+  layOut();
+  fitCanvas();
+  window.addEventListener("resize", fitCanvas);
+  // Every clip is fetched ahead, one after the other, so a picture is there when its turn comes.
+  void chapters.reduce((before, _, i) => before.then(() => clipOf(i)).then(() => undefined), Promise.resolve()).catch(() => undefined);
   requestAnimationFrame(tick);
 }
 
