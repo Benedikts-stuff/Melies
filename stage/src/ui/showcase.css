@@ -42,6 +42,8 @@ a:focus-visible {
   width: 100vw;
   height: 100vh;
   pointer-events: none;
+  /* Only what is lighter than the page shows, so the canvas never stands out as a dark rectangle. */
+  mix-blend-mode: lighten;
   transition: transform 1.6s cubic-bezier(0.3, 0, 0.15, 1), opacity 1.2s;
 }
 
