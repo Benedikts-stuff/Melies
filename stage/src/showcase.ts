@@ -16,7 +16,7 @@ const DRIFT = 0.08;
 const READ_CPS: [number, number] = [22, 14];
 /** Window heights a chapter scrolls before its sentence starts, and after it is written, when its picture forms. */
 const LEAD = 0.17;
-const TAIL = 0.9;
+const TAIL = 0.6;
 /** How far the camera swings around the stage while one section scrolls past (radians). */
 const SWING = 0.34;
 const UNFORMED = 0.55;
