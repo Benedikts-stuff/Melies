@@ -18,7 +18,11 @@ import cv2
 import numpy as np
 import torch
 import torch.nn.functional as F
-from transformers import AutoModelForDepthEstimation, UperNetForSemanticSegmentation
+from transformers import (
+    AutoModelForDepthEstimation,
+    AutoModelForImageSegmentation,
+    UperNetForSemanticSegmentation,
+)
 
 from melies.picasscii.frames import DOTS_PER_CELL, LayerFrame, write_mlf
 
@@ -32,7 +36,9 @@ CHUNK = 16
 DEPTH_MODEL = "depth-anything/Depth-Anything-V2-Small-hf"
 SEG_MODEL = "openmmlab/upernet-convnext-tiny"  # MIT; same ADE20K label ids as SegFormer
 
-ACTOR_CLASSES = (12, 20, 36, 74, 76, 80, 82, 83, 87, 90, 116, 126, 127, 130, 136, 141, 143)
+# MIT; marks a picture's main figures without a class list. Its repo code runs on load, so the
+# revision is pinned to the one that was read.
+FIGURE_MODEL, FIGURE_REVISION = "ZhengPeng7/BiRefNet", "e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4"
 PROP_CLASSES = (7, 8, 10, 14, 15, 19, 23, 24, 30, 31, 33, 34, 49, 62, 64, 75, 134)
 TREE_CLASS = 4
 
@@ -119,7 +125,11 @@ def masked_mean(x: torch.Tensor, weight: torch.Tensor, sigma: float) -> torch.Te
 
 
 class TeacherShader:
-    """Stateful per-clip teacher with semantic actor/prop separation; call `reset` between clips."""
+    """Stateful per-clip teacher that sets figures apart from props; call `reset` between clips.
+
+    Figures come from a salient-object model: the ADE20K classes used before missed most drawn
+    figures and every robot or dragon, and took lamps for actors.
+    """
 
     def __init__(self, device: str = "cuda") -> None:
         self.device = device
@@ -127,6 +137,10 @@ class TeacherShader:
         self.depth = self.depth.to(device, torch.float16).eval()
         self.segmenter = UperNetForSemanticSegmentation.from_pretrained(SEG_MODEL)
         self.segmenter = self.segmenter.to(device, torch.float16).eval()
+        self.figures = AutoModelForImageSegmentation.from_pretrained(
+            FIGURE_MODEL, revision=FIGURE_REVISION, trust_remote_code=True
+        )
+        self.figures = self.figures.to(device, torch.float16).eval()
         self.reset()
 
     def reset(self) -> None:
@@ -214,12 +228,11 @@ class TeacherShader:
         groups = []
         for batch in normed.split(4):
             probs = self.segmenter(pixel_values=batch).logits.float().softmax(1)
-            actor = probs[:, list(ACTOR_CLASSES)].sum(1, keepdim=True)
             prop = probs[:, list(PROP_CLASSES)].sum(1, keepdim=True)
-            groups.append(torch.cat([actor, prop, probs[:, [TREE_CLASS]]], 1))
-        sem_actor, sem_prop, near_tree = torch.cat(groups).split(1, dim=1)
+            groups.append(torch.cat([prop, probs[:, [TREE_CLASS]]], 1))
+        sem_prop, near_tree = torch.cat(groups).split(1, dim=1)
 
-        sem_actor = F.interpolate(sem_actor, size=(HEIGHT, WIDTH), mode="bilinear")
+        sem_actor = self._figures(rgb)
         sem_prop = F.interpolate(sem_prop, size=(HEIGHT, WIDTH), mode="bilinear")
         near_tree = F.interpolate(near_tree, size=(HEIGHT, WIDTH), mode="bilinear")
 
@@ -232,8 +245,14 @@ class TeacherShader:
 
         return ObjectLayers(actor_px, prop_px, outline_px)
 
+    def _figures(self, rgb: torch.Tensor) -> torch.Tensor:
+        """Probability per pixel of belonging to the picture's main figures."""
+        normed = self._imagenet_norm(F.interpolate(rgb, size=(1024, 1024), mode="bilinear"))
+        masks = [self.figures(batch)[-1].float().sigmoid() for batch in normed.split(4)]
+        return F.interpolate(torch.cat(masks), size=(HEIGHT, WIDTH), mode="bilinear")
+
     def _smooth_actor_mask(self, sem_actor: torch.Tensor, rgb: torch.Tensor) -> torch.Tensor:
-        """Optical-flow temporal EMA on semantic actor probabilities to eliminate mask shimmer.
+        """Optical-flow temporal EMA on the figure probabilities to eliminate mask shimmer.
 
         Where the flow-warped history and the new frame disagree strongly the figure has moved,
         and the mask follows at once instead of trailing behind it.

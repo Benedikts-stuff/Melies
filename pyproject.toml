@@ -25,8 +25,10 @@ dev = ["ruff>=0.8", "mypy>=1.13", "pytest>=8"]
 research = [
     "anthropic>=2.18.0",
     "faster-whisper>=1.2.1",
+    "kornia>=0.9.2",
     "opencv-python-headless>=4.10",
     "pillow>=11",
+    "timm>=1.0.32",
     "transformers>=4.45",
 ]
 longlive = [
