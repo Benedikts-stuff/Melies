@@ -43,6 +43,7 @@ let atlas: WebGLTexture | null = null;
 let renderer: StageRenderer | null = null;
 const clips = new Map<number, Promise<MlfClip>>();
 const loaded = new Set<number>();
+const broken = new Map<number, string>();
 let playing: { clip: MlfClip; shown: number } | null = null;
 let wanted = -1;
 let cutting = false;
@@ -105,16 +106,48 @@ function mark(key: string, value: string): void {
   if (document.body.dataset[key] !== value) document.body.dataset[key] = value;
 }
 
+/**
+ * The text of chapter `index` with its line breaks fixed. The caption balances its lines, and it
+ * would balance them anew with every character that is written, so the lines are laid out once
+ * with the whole text and kept.
+ */
+function lines(index: number): string {
+  if (!broken.has(index)) {
+    const caption = writtenPart.parentElement!;
+    const text = chapters[index].text;
+    caption.style.whiteSpace = "normal";
+    writtenPart.textContent = text;
+    unwrittenPart.textContent = "";
+
+    const range = document.createRange();
+    let [fixed, top] = ["", -Infinity];
+    for (let i = 0; i < text.length; i++) {
+      range.setStart(writtenPart.firstChild!, i);
+      range.setEnd(writtenPart.firstChild!, i + 1);
+      const box = range.getClientRects()[0];
+      if (box && box.width > 0 && box.top > top + 4) {
+        if (fixed) fixed = `${fixed.trimEnd()}\n`;
+        top = box.top;
+      }
+      fixed += text[i];
+    }
+    caption.style.whiteSpace = "pre";
+    broken.set(index, fixed);
+  }
+  return broken.get(index)!;
+}
+
 /** Writes the sentence of chapter `index` as far as the scroll has come; -1 is outside the story. */
 function narrate(index: number, share: number): void {
   mark("chapter", index < 0 ? "" : String(index));
   if (index < 0) return;
 
   const chapter = chapters[index];
-  const text = written(chapter.text, share);
+  const whole = lines(index);
+  const text = written(whole, share);
   if (writtenPart.textContent !== text) {
     writtenPart.textContent = text;
-    unwrittenPart.textContent = chapter.text.slice(text.length);
+    unwrittenPart.textContent = whole.slice(text.length);
     // A long passage rolls through three lines like a subtitle, so it never covers the picture.
     const caption = writtenPart.parentElement!;
     const end = Array.from(writtenPart.getClientRects()).at(-1)?.bottom ?? 0;
@@ -243,6 +276,7 @@ async function main(): Promise<void> {
   layOut();
   fitCanvas();
   window.addEventListener("resize", fitCanvas);
+  window.addEventListener("resize", () => broken.clear());
   // Every clip is fetched ahead, one after the other, so a picture is there when its turn comes.
   void chapters.reduce((before, _, i) => before.then(() => clipOf(i)).then(() => undefined), Promise.resolve()).catch(() => undefined);
   requestAnimationFrame(tick);
