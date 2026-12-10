@@ -33,9 +33,11 @@ async function main(): Promise<void> {
   const at = Number(query.get("frame") ?? 40);
   const clips = query.get("clips")?.split(",") ?? TEST_SET;
   const option = query.get("option") as keyof StageOptions | null;
+  // `?orbit=0.06` turns the camera as far as the stage sways by itself, which shows what stands behind a figure.
+  const film: StageOptions = { ...FILM_LOOK, orbit: [Number(query.get("orbit") ?? 0), 0] };
   const columns: [string, string, StageOptions][] = option
-    ? [0, FILM_LOOK[option]].map((value) => ["__model", `${option} ${value}`, { ...FILM_LOOK, [option]: value }])
-    : VARIANTS.map((variant) => [variant, variant.slice(2), FILM_LOOK]);
+    ? [0, film[option]].map((value) => ["__model", `${option} ${value}`, { ...film, [option]: value }])
+    : VARIANTS.map((variant) => [variant, variant.slice(2), film]);
   const atlas = buildAtlas(gl, ASCII_GLYPHS, await loadFont("/fonts/DejaVuSansMono.ttf"));
 
   [stage.width, stage.height] = [WIDTH, HEIGHT];

@@ -65,10 +65,9 @@ void main() {
 }`;
 
 /**
- * 3D Negative-Space ASCII look:
- * Shadows & quiet backdrops stay clean negative space (~30-40% void), lit forms get graded tonal
- * shading glyphs + subtle surface body so figures & rooms are 100% readable, and contours pop as
- * directional strokes projected in 3D with mouse orbit & backfill (uPass == 1).
+ * ASCII look: every cell of the picture is a point sprite at its depth that picks one glyph, a tone
+ * glyph for a lit surface or a stroke along a contour. Dark and flat areas stay empty. Pass 1 draws
+ * what a figure hides, for when the camera turns.
  *
  * Atlas layers: 0..11 tonal shading ('·' '∙' ':' '~' '-' '=' '+' '*' '░' '▒' '#' '▓')
  *               12..15 bold contours ('─' '╱' '│' '╲'), 16..19 fine contours ('-' '/' '|' '\')
@@ -157,6 +156,8 @@ const float FAR = 3.5;
 const vec4 OFFSCREEN = vec4(2.0, 2.0, 2.0, 1.0);
 const vec3 MONO_INK = vec3(0.95, 0.92, 0.82);
 const float CLEAN_CUT = 0.34;
+// Cells a hidden cell looks sideways, up and down for scenery to continue.
+const float BACKFILL_REACH = 24.0;
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -224,6 +225,18 @@ int angleToStroke(vec2 grad, int baseLayer) {
   return (tangent.x * tangent.y < 0.0) ? baseLayer + 1 : baseLayer + 3;
 }
 
+// Direction from uv to the figure next to it.
+vec2 figureSide(vec2 uv, vec2 cell) {
+  vec3 best = vec3(0.0);
+  for (int k = 0; k < 8; k++) {
+    float a = 0.7854 * float(k);
+    vec2 dir = vec2(cos(a), sin(a));
+    float found = actorAt(uv + dir * cell * (k % 2 == 0 ? 1.0 : 2.0));
+    if (found > best.z) best = vec3(dir, found);
+  }
+  return best.xy;
+}
+
 void main() {
   int cols = int(uCellGrid.x);
   vec2 id = vec2(float(gl_VertexID % cols), float(gl_VertexID / cols));
@@ -233,26 +246,40 @@ void main() {
 
   vec3 c = dotsAt(uv);
 
-  // Pass 1 is parallax backfill: fills background behind foreground actors when orbiting the camera.
+  // Pass 1 fills what a figure hides. A turn of the camera uncovers the ground behind it, and each
+  // hidden cell continues the scenery from the nearest edge of the figure, so the gap reads as the
+  // wall beside it.
   if (uPass > 0.5) {
-    float reach = exp2(1.5 + hash(id + 91.0) * 4.0);
-    float turn = hash(id + 57.0) * 6.2832;
-    float farthest = c.b;
-    for (int k = 0; k < 6; k++) {
-      float a = turn + 1.0472 * float(k);
-      vec2 at = clamp(uv + vec2(cos(a), sin(a)) * reach * stepUv, 0.002, 0.998);
-      float n = dotsAt(at).b;
-      if (n < farthest) {
-        farthest = n;
-        src = at;
+    vec2 cellUv = 2.0 * stepUv;
+    vec2 toward = vec2(0.0);
+    float reach = BACKFILL_REACH;
+    for (int k = 0; k < 4; k++) {
+      vec2 dir = (k % 2 == 0 ? 1.0 : -1.0) * (k < 2 ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+      for (float n = 1.0; n < reach; n++) {
+        vec2 at = uv + dir * n * cellUv;
+        if (at != clamp(at, 0.0, 1.0)) break;
+        // A small step right next to the cell is an edge too: pass 0 leaves cells on a depth edge out.
+        if (dotsAt(at).b < c.b - (n < 3.0 ? 0.03 : 0.08)) {
+          reach = n;
+          toward = dir;
+        }
       }
     }
-    if (c.b - farthest < 0.08) {
+    if (toward != vec2(0.0)) {
+      // Depth is soft around a figure, so tone is read two cells past the edge and depth further out.
+      src = clamp(uv + toward * (reach + 2.0) * cellUv, 0.002, 0.998);
+      c = dotsAt(src);
+      c.b = min(c.b, dotsAt(clamp(uv + toward * (reach + 6.0) * cellUv, 0.002, 0.998)).b);
+    } else if (inMoat(entityOf(actorAt(uv), c.b), uv, cellUv)) {
+      // Pass 0 leaves the ring around a figure empty, since the figure bleeds into it; here the ring
+      // continues the scenery beyond it.
+      src = clamp(uv - 3.0 * cellUv * figureSide(uv, cellUv), 0.002, 0.998);
+      c = dotsAt(src);
+    } else {
       gl_Position = OFFSCREEN;
       gl_PointSize = 0.0;
       return;
     }
-    c = dotsAt(src);
   }
 
   vec3 l = dotsAt(src - vec2(stepUv.x, 0.0));
@@ -273,10 +300,10 @@ void main() {
   float rawTone = clamp((c.r - 0.5) * uContrast + 0.5 + uBrightness, 0.0, 1.0);
   float tone = rawTone * (1.0 - uDepth * 0.75 * backdrop);
 
-  // Calibrated to real MLF3 line range (p90 ~ 0.01-0.09, p95 ~ 0.08-0.23).
+  // The line layer of real frames is weak: its 90th percentile lies between 0.01 and 0.09.
   float lineCut = mix(0.015, 0.14, uLine);
   float fineCut = lineCut * 0.55;
-  // Dark shadows & dim flat walls become clean Negative Space; actors & contours always stay readable.
+  // Dark, flat areas stay empty; figures and near things keep more of their tone.
   float voidCut = mix(0.24, 0.11, max(actor, near * 0.6));
 
   // Far scenery is drawn on every other cell, so it is less present; contours and lights stay.
@@ -319,7 +346,7 @@ void main() {
     strokeBoost = 0.16;
   } else if ((tone >= voidCut && !dim) || glow > 0.08) {
     float normT = clamp((tone - voidCut) / max(0.15, 0.96 - voidCut) + 0.35 * glow, 0.0, 0.999);
-    // Keep flat far backdrops airy with light stipple glyphs while foreground & actors get full range.
+    // Far, flat scenery only uses the light glyphs.
     float maxRank = mix(5.0, 11.99, clamp(actor + 0.65 * near + glow, 0.0, 1.0));
     glyph = int(floor(normT * maxRank));
   }
@@ -327,7 +354,9 @@ void main() {
   vec2 rnd = vec2(hash(id), hash(id + 23.0));
   vec2 p = uv * vec2(uCellGrid.x / uCellGrid.y, 1.0) * 3.0 + rnd * 0.3;
   vec2 burst = curl(p * 0.6 + rnd * 6.0, uTime * 0.5) * 0.12 + (rnd - 0.5) * 0.55;
-  float kept = inside(uv, uTime);
+  // The rim dissolves scenery and what leaves the picture below, but never a head: a person in the
+  // upper part of the picture stays whole up to its edge.
+  float kept = mix(inside(uv, uTime), 1.0, actor * smoothstep(0.45, 0.25, uv.y));
   vec2 pos = uv + burst * uScatter * uScatter + fray(uv, kept, rnd.y);
 
   vec2 lens = TAN_HALF_FOV * vec2(uCellGrid.x / uCellGrid.y, 1.0);
@@ -397,10 +426,7 @@ void main() {
   oGlow = vec4(vInk * alpha * vGlow, 1.0);
 }`;
 
-/**
- * Calmed Negative-Space Particle look: particles crystallize primarily along contours, foreground
- * actors and emissive light sources while flat backdrop surfaces dissolve into calm negative space.
- */
+/** Particle look: points gather on contours, figures and lights, and flat scenery stays empty. */
 export const PARTICLE_VS = `#version 300 es
 precision highp float;
 
@@ -528,7 +554,7 @@ void main() {
     return;
   }
 
-  // Negative-space particle budget: sparse on flat backdrops, dense on contours, actors & lights.
+  // Sparse on flat scenery, dense on contours, figures and lights.
   float salience = mix(0.22, 1.0, max(aux.r, max(smoothstep(uLine * 0.6, uLine * 1.6, line), aux.g)));
   // Scenery gets a little sparser the farther back it lies; contours are never thinned.
   float sparse = mix(1.0, mix(0.7, 0.95, dots.b), scenery);
