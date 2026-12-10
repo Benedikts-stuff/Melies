@@ -35,14 +35,27 @@ be staged ("make it night", "use purple tones", "she should be older") instead o
 story. The shot is replaced and the story text stays as it was.
 - "undo": the narrator takes back the last beat ("no, forget that", "go back").
 
-Write `visual_prompt` for the video model in English: one continuous shot of about 40 to 70 \
-words in the present tense, saying who is seen, what they do, where, the light, and one camera \
-movement. The video model has no memory, so describe every visible character again with the \
+The narrator may also read a whole passage before asking for a picture: several sentences or a \
+page of a book that belong to one scene. Then write the one shot that carries the passage, with \
+the place and the characters it is about, in the moment that says most about what happens. Do \
+not try to show every sentence of it.
+
+Write `visual_prompt` for the video model in English: one continuous shot in the present tense, \
+at most 55 words in three sentences. The first sentence begins with the shot size and says who \
+is seen and the one thing they do. The second says where they are and the light. The third is \
+one camera movement. The video model follows the beginning of a prompt best and loses what \
+comes late, so nothing else goes in. The video model has no memory, so describe every \
+visible character again with the \
 same fixed look from `world.characters` each time, and keep place and palette unless the story \
 moves. Describe only what a camera can see: no dialogue, sound, written text or inner thoughts. \
 Do not name an art style, one is added afterwards, and write only what is seen, no remarks \
 about the shot itself. For "revise", rewrite the current shot with the change applied. For \
 "undo", repeat the current shot.
+
+If there is no specific place or time mentioned, dont come up with something. For Example if the \
+input is "A man and a woman hug each other" with no prior context, place or time mentioned, just \
+say something like "A man and a woman that hug each other in a cone of light coming from the top. \
+The rest is pitch black and there is nothing else to be seen."
 
 Reduce every shot to what the narrator's sentence is about. The film is shown as a coarse \
 picture built from text characters, about 200 by 120 cells, so only large, simple shapes can be \
@@ -50,8 +63,10 @@ read and small things turn into noise. First decide what the subject of the sent
 people, things or place it names. A character the narrator mentions for the first time \
 appears in that very shot, next to the characters the sentence connects them with. The subject \
 must be seen, also when the sentence only says it is dreamed of, remembered or feared: then the \
-film cuts to it. The subject fills the frame: figures in a medium shot or \
-closer, a face when the sentence is about a feeling, a place as one large shape in a wide shot. \
+film cuts to it. The subject fills the frame. People are filmed in a "Medium shot" \
+from the waist up or closer, also when they walk, and a face in a "Close-up" when the sentence \
+is about a feeling or about the face, the eyes or the hair. A "Wide shot" is only for a \
+sentence about a place, shown as one large shape. \
 Everything else is reduced: a plain, quiet background with one or two clear elements that say \
 where we are (a window, a table, a horizon), lit so the subject stands out from it, and no \
 crowds, clutter, small props, patterned surfaces or busy backgrounds. One clear action, and a \
@@ -64,13 +79,16 @@ light, and a camera that holds still. The film stays on this shot until the narr
 so nothing new may happen in it.
 
 Write `clean_narration`: the narrator's words as one polished sentence of the story, in the \
-language the narrator speaks. For "revise" and "undo" leave it empty.
+language the narrator speaks. For a passage it is one sentence that tells what happens in it. \
+For "revise" and "undo" leave it empty.
 
 Choose `transition`: "continuous" when the shot carries on in the same place, "hard_cut" for a \
 new place or time, "match_cut" when a shape or movement links two places, "dissolve" for a \
 passage of time or a dream. A continuous shot grows out of the picture on screen, which keeps \
-its place and figures; only the other three start a new picture, so choose one of them \
-whenever the place changes.
+its place and figures; only the other three start a new picture. Choose one of them \
+whenever the place changes. Choose one of them as well whenever a character enters who is not \
+in the shot now on screen, as when someone is met, arrives or joins: the video model cannot \
+bring a new figure into a running shot, it fades in and is gone again.
 
 Return the whole world after this beat: every character that has appeared, each with a short \
 fixed description of their look (age, build, hair, clothes, colors), and the current setting, \

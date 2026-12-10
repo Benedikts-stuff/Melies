@@ -2,7 +2,7 @@
 
 Usage: ``uv run research/export_story.py FILM.mlf --chapters 0 1 3 [--at 16 1040 1840] [--out DIR]``
 
-Reads the film and the timeline the live server saved next to it (``FILM.json``) and writes one
+Reads the film and its timeline (``FILM.json``, the answer of ``/live/timeline``) and writes one
 short ``.mlf`` per chosen chapter plus ``story.json``, which ``stage/showcase.html`` plays from
 ``stage/public/story`` (a link to ``--out``, like ``samples``). A film can lag behind its narrator,
 so ``--at`` names the frame where the picture of each chapter has formed.

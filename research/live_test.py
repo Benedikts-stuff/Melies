@@ -9,6 +9,8 @@ into the next shot, and the film switches to that prompt at its next block. ``/l
 an endless `.mlf` stream; ``?from=N`` replays the film from frame N and then carries on live.
 The film is also written to ``$MELIES_DATA/films/live.mlf``, and ``/live/timeline`` lists its
 chapters.
+A typed line that starts with ``>`` skips the brain: it is the shot, word for word, in the
+running take, or with ``>>`` as a new picture.
 ``--brain claude`` needs ``ANTHROPIC_API_KEY``; ``--brain local --brain-model qwen2.5`` talks to
 an OpenAI-compatible server (``--brain-url``, default Ollama); ``echo`` films the words as spoken.
 ``--replay [SCENE ...]`` plays stored scenes (``.npz`` shards, default: the validation folder)
@@ -54,11 +56,10 @@ FRAME_BYTES = ROWS * COLS * BYTES_PER_CELL
 BLOCK = 3  # latent frames LongLive denoises at once (12 frames, 0.75 s)
 SMOOTH = (0.25, 0.5, 0.25)  # blend of each frame with its neighbours, see `smooth`
 ACTION_S = 8.0  # how long a beat is acted out before its shot comes to rest
+WRITTEN = ">"  # a typed line that starts with it is the shot as written, twice for a new picture
 LEAD_S = 1.5  # how far the film may run ahead of real time; more is smoother, less reacts faster
-MAX_FILM_S = 15 * 60  # shortcut: the reel grows 400 MB a minute; later frames are not kept
-MAX_LATENTS = (
-    999  # shortcut: LongLive's position table ends at 1024 latents (4 min), then a new take
-)
+MAX_FILM_S = 15 * 60  # the reel grows 400 MB a minute; later frames are not kept
+MAX_LATENTS = 999  # LongLive's position table ends at 1024 latents (4 min), then a new take starts
 
 
 def cuts(intent: Intent, transition: Transition) -> bool:
@@ -106,6 +107,16 @@ class Narration:
                     last = chapters[-1]
                     self.captions[self.turns] = last.clean_narration, last.world.mood, False
         return direction
+
+    def write(self, shot: str, fresh: bool) -> None:
+        """Films `shot` word for word without asking the brain; `fresh` starts a new picture.
+
+        The story does not hear of it: a written shot is a stage direction, not narration.
+        """
+        with self.speaking, self.changed:
+            self.rest = ""
+            self.cut(shot, False, fresh)
+            self.beats += 1
 
     def preview(self, intent: Intent, transition: Transition, shot: str) -> None:
         """Starts the new shot while the brain is still writing the rest of its answer."""
@@ -157,7 +168,7 @@ class Hub:
 
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.reel = path.open("w+b")  # shortcut: one film, 400 MB a minute, replaced on restart
+        self.reel = path.open("w+b")  # one film, 400 MB a minute, replaced on restart
         self.reel.write(header_bytes(ROWS, COLS, FPS))
         self.head = self.reel.tell()
         self.frames = 0
@@ -189,17 +200,41 @@ class Hub:
             return count, self.reel.read(count * FRAME_BYTES)
 
 
+def denoise(
+    pipeline: torch.nn.Module, at: dict[str, object], stale: Callable[[], bool]
+) -> torch.Tensor | None:
+    """Denoises the next block of latents; None as soon as `stale` says its prompt is outdated."""
+    noisy = torch.randn((1, BLOCK, 16, *LIVE), device="cuda", dtype=torch.bfloat16)
+    steps = pipeline.denoising_step_list
+    for index, step in enumerate(steps):
+        if stale():
+            return None
+        timestep = torch.ones([1, BLOCK], device="cuda", dtype=torch.int64) * step
+        _, clean = pipeline.generator(noisy_image_or_video=noisy, timestep=timestep, **at)
+        if index < len(steps) - 1:
+            level = steps[index + 1] * torch.ones([BLOCK], device="cuda", dtype=torch.long)
+            flat = clean.flatten(0, 1)
+            noisy = pipeline.scheduler.add_noise(flat, torch.randn_like(flat), level)
+            noisy = noisy.unflatten(0, clean.shape[:2])
+
+    context = torch.ones_like(timestep) * pipeline.args.context_noise
+    pipeline.generator(noisy_image_or_video=clean, timestep=context, **at)
+    return torch.as_tensor(clean)
+
+
 def film(pipeline: torch.nn.Module, narration: Narration) -> Iterator[torch.Tensor]:
     """One LongLive take as blocks of ``(1, 16, BLOCK, h, w)`` latents.
 
     The loop of LongLive's ``InteractiveCausalInferencePipeline.inference`` without a fixed
     length: the prompt is read before every block instead of at planned frames. The take ends
     when the director cuts: LongLive keeps a take's opening frames in its memory for good, so a
-    new place only appears in a new take.
+    new place only appears in a new take. A shot that arrives while a block is being denoised
+    does not wait for it: the block starts over with the new prompt, whose switch rebuilds the
+    memory the dropped block had begun to write.
     """
     tokens = LIVE[0] * LIVE[1] // 4  # 2x2 patches; LongLive hard-codes 1560
     pipeline.frame_seq_length = tokens
-    shape, kind = (1, BLOCK, 16, *LIVE), {"device": "cuda", "dtype": torch.bfloat16}
+    kind = {"device": "cuda", "dtype": torch.bfloat16}
     pipeline._initialize_kv_cache(
         1, kv_cache_size_override=pipeline.local_attn_size * tokens, **kind
     )
@@ -209,37 +244,27 @@ def film(pipeline: torch.nn.Module, narration: Narration) -> Iterator[torch.Tens
     caches = {"kv_cache": pipeline.kv_cache1, "crossattn_cache": pipeline.crossattn_cache}
 
     output = torch.zeros([1, MAX_LATENTS, 16, *LIVE], **kind)
-    steps = pipeline.denoising_step_list
     heard, condition, opened = 0, None, 0
     for start in range(0, MAX_LATENTS, BLOCK):
-        count, prompt, rewind, fresh = narration.prompt()
-        if count != heard and fresh and start:
-            return
-        if count != heard:
-            narration.filmed(count)
-            heard, condition = count, pipeline.text_encoder(text_prompts=[prompt])
-            keep = min(pipeline.local_attn_size, opened)
-            if rewind and keep:
-                # shortcut: one level deep, a second UNDO in a row only switches the prompt.
-                # Real checkpoints (`Checkpoint.tail_latents`) once chapters are saved.
-                output[:, start - keep : start] = output[:, opened - keep : opened].clone()
-            opened = start
-            pipeline._recache_after_switch(output, start, condition)
+        clean = None
+        while clean is None:
+            count, prompt, rewind, fresh = narration.prompt()
+            if count != heard and fresh and start:
+                return
+            if count != heard:
+                narration.filmed(count)
+                heard, condition = count, pipeline.text_encoder(text_prompts=[prompt])
+                keep = min(pipeline.local_attn_size, opened)
+                if rewind and keep:
+                    # Only one level deep: a second UNDO in a row just switches the prompt.
+                    output[:, start - keep : start] = output[:, opened - keep : opened].clone()
+                opened = start
+                pipeline._recache_after_switch(output, start, condition)
 
-        at = {"conditional_dict": condition, "current_start": start * tokens, **caches}
-        noisy = torch.randn(shape, **kind)
-        for index, step in enumerate(steps):
-            timestep = torch.ones([1, BLOCK], device="cuda", dtype=torch.int64) * step
-            _, clean = pipeline.generator(noisy_image_or_video=noisy, timestep=timestep, **at)
-            if index < len(steps) - 1:
-                level = steps[index + 1] * torch.ones([BLOCK], device="cuda", dtype=torch.long)
-                flat = clean.flatten(0, 1)
-                noisy = pipeline.scheduler.add_noise(flat, torch.randn_like(flat), level)
-                noisy = noisy.unflatten(0, clean.shape[:2])
+            at = {"conditional_dict": condition, "current_start": start * tokens, **caches}
+            clean = denoise(pipeline, at, lambda turn=heard: narration.turns != turn)
 
         output[:, start : start + BLOCK] = clean
-        context = torch.ones_like(timestep) * pipeline.args.context_noise
-        pipeline.generator(noisy_image_or_video=clean, timestep=context, **at)
         yield clean.permute(0, 2, 1, 3, 4).float()
 
 
@@ -333,8 +358,19 @@ def serve(narration: Narration, hub: Hub, whisper: WhisperModel, port: int) -> N
 
     task = "translate" if isinstance(narration.brain, EchoBrain) else "transcribe"
 
+    language: str | None = None
+
     def hear(audio: bytes) -> str:
-        segments, _ = whisper.transcribe(samples(audio), task=task, vad_filter=True)
+        """Transcribes one utterance.
+
+        Finding out the language takes Whisper about as long as the transcription itself, so
+        it is asked until it is sure and the narrator's language is kept from then on.
+        """
+        nonlocal language
+        speech = samples(audio)
+        segments, info = whisper.transcribe(speech, task=task, vad_filter=True, language=language)
+        if info.language_probability > 0.8:
+            language = info.language
         return " ".join(segment.text.strip() for segment in segments)
 
     class Handler(BaseHTTPRequestHandler):
@@ -380,12 +416,23 @@ def serve(narration: Narration, hub: Hub, whisper: WhisperModel, port: int) -> N
                 return self.send_error(404)
             body = self.rfile.read(int(self.headers["Content-Length"]))
             typed = self.headers.get("Content-Type", "").startswith("text/")
+            started = time.monotonic()
             heard = (body.decode() if typed else hear(body)).strip()
-            answer: dict[str, object] = {"heard": heard}
-            if heard:
+            listened = time.monotonic() - started
+            written, shot = typed and heard.startswith(WRITTEN), heard.lstrip(WRITTEN).strip()
+            answer: dict[str, object] = {"heard": shot if written else heard}
+            if written and shot:
+                fresh = heard.startswith(2 * WRITTEN)
+                narration.write(shot, fresh)
+                answer["intent"] = "written"
+                print(f"written, {'new picture' if fresh else 'same take'}: {shot!r}", flush=True)
+            elif heard and not written:
                 direction = narration.say(heard)
                 answer |= {"intent": direction.intent, "narration": direction.clean_narration}
-                print(f"{direction.intent}: {heard!r} -> {direction.visual_prompt!r}", flush=True)
+                directed = time.monotonic() - started - listened
+                times = f"heard in {listened:.1f} s, directed in {directed:.1f} s"
+                how = f"{direction.intent}, {direction.transition}, {times}"
+                print(f"{how}: {heard!r} -> {direction.visual_prompt!r}", flush=True)
             self.reply(answer)
 
         def log_message(self, format: str, *args: object) -> None:
