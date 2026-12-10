@@ -1,7 +1,7 @@
 [project]
 name = "melies"
 version = "0.1.0"
-description = "Méliès — speak a story, watch it become a living ASCII film (powered by picasscii)."
+description = "Tell a story and watch it become a film drawn in ASCII."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -11,9 +11,6 @@ dependencies = [
     "torch>=2.6",
     "huggingface_hub>=0.26",
 ]
-
-[project.scripts]
-melies = "melies.cli:main"
 
 [project.optional-dependencies]
 claude = [

@@ -101,7 +101,7 @@ class Program {
   }
 }
 
-/** Multi-pass WebGL2 compositor supporting 3D Negative-Space ASCII, 3D Particles, and Dither. */
+/** Draws a frame in one of the looks (ASCII, particles, dither) and adds bloom and grading. */
 export class StageRenderer {
   private readonly scene: Program;
   private readonly ascii: Program;

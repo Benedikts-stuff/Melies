@@ -1,4 +1,5 @@
-# Source before working on Méliès: keeps venv, caches and weights off the nearly-full / partition.
+# Source before working on Méliès. Environment, caches, data and weights live on a data disk;
+# change the paths below to where you have room (weights and caches take about 40 GB).
 export MELIES_DATA=/mnt/mimo/melies-data
 export MELIES_MODELS=/mnt/mimo/melies-models
 export UV_PROJECT_ENVIRONMENT=/mnt/mimo/melies-venv

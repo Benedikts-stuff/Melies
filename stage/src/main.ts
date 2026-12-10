@@ -41,7 +41,7 @@ function fitCanvas(): void {
   canvas.style.height = `${canvas.height / dpr}px`;
 }
 
-/** Loads a clip; in 3D ASCII and particle looks the old scene disperses and the new one crystallizes. */
+/** Loads a clip; in the ASCII and particle looks the old scene scatters and the new one forms. */
 async function play(name: string): Promise<void> {
   const disperse = playback !== null && options.look !== "dither";
   scatterTarget = 1;
