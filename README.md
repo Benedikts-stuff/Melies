@@ -13,7 +13,7 @@ The idea comes from a scene in the fourth season of Westworld, where a story is 
 builds it as a small diorama of sand. The name is Georges Méliès', the stage magician who showed
 around 1900 that a film can be a dream and not only a record.
 
-## The showcase
+## Showcase
 
 **[melies-orcin.vercel.app](https://melies-orcin.vercel.app)**
 
