@@ -178,6 +178,13 @@ class LayerSurface:
         ]
 
 
+def _activate(raw: LayerSurface) -> LayerSurface:
+    """Maps the layers of `PicassciiDecoder.logits` into ``[0, 1]``."""
+    return LayerSurface(
+        dots=torch.sigmoid(raw.dots), color=torch.sigmoid(raw.color), aux=torch.sigmoid(raw.aux)
+    )
+
+
 class PicassciiDecoder(
     nn.Module,
     PyTorchModelHubMixin,
@@ -240,10 +247,7 @@ class PicassciiDecoder(
 
     def forward(self, z: Tensor) -> LayerSurface:
         """Maps Wan2.1 latents `(B, 16, T', H', W')` to a `LayerSurface`."""
-        raw = self.logits(z)
-        return LayerSurface(
-            dots=torch.sigmoid(raw.dots), color=torch.sigmoid(raw.color), aux=torch.sigmoid(raw.aux)
-        )
+        return _activate(self.logits(z))
 
     def start_stream(self) -> None:
         """Begins a new film: the next `stream` call is treated as its first latents."""
@@ -266,9 +270,7 @@ class PicassciiDecoder(
             for conv in self._causal_convs():
                 conv.streaming = False
         self._midstream = True
-        return LayerSurface(
-            dots=torch.sigmoid(raw.dots), color=torch.sigmoid(raw.color), aux=torch.sigmoid(raw.aux)
-        )
+        return _activate(raw)
 
     def _causal_convs(self) -> list[CausalConv3d]:
         return [module for module in self.modules() if isinstance(module, CausalConv3d)]
