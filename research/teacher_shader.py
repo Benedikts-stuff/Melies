@@ -8,7 +8,6 @@ matte and glow per cell. Dithering and palette are applied later by the stage sh
 """
 
 import argparse
-import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +16,7 @@ import cv2
 import numpy as np
 import torch
 import torch.nn.functional as F
-from paths import data_dir
+from paths import data_dir, write_preview_index
 from transformers import (
     AutoModelForDepthEstimation,
     AutoModelForImageSegmentation,
@@ -364,8 +363,7 @@ def main() -> None:
         count = write_mlf(out_dir / f"{clip.stem}.mlf", frames, FPS)
         print(f"{clip.stem}: {count} frames")
 
-    names = sorted(p.stem for p in out_dir.glob("*.mlf"))
-    (out_dir / "index.json").write_text(json.dumps(names))
+    write_preview_index(out_dir)
 
 
 if __name__ == "__main__":

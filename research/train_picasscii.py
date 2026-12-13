@@ -14,7 +14,6 @@ the stage shows the model next to its teacher.
 """
 
 import argparse
-import json
 import math
 import time
 from pathlib import Path
@@ -22,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
-from paths import data_dir
+from paths import data_dir, write_preview_index
 from torch.utils.data import DataLoader, Dataset
 
 from melies.picasscii import PicassciiDecoder
@@ -138,8 +137,7 @@ def preview(model: PicassciiDecoder, shard: Path) -> None:
         frames = model(z).to_frames()
     out_dir = DATA / "previews"
     write_mlf(out_dir / f"{shard.stem}__model.mlf", frames, FPS)
-    names = sorted(p.stem for p in out_dir.glob("*.mlf"))
-    (out_dir / "index.json").write_text(json.dumps(names))
+    write_preview_index(out_dir)
     model.train()
 
 

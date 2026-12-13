@@ -23,7 +23,7 @@ import peft
 import torch
 from longlive_prompts import STYLE
 from omegaconf import OmegaConf
-from paths import data_dir, models_dir
+from paths import data_dir, models_dir, write_preview_index
 
 from melies.picasscii import PicassciiDecoder
 from melies.picasscii.frames import write_mlf
@@ -150,8 +150,7 @@ def main() -> None:
                 {"scene": index - 1, "pass": "picasscii", "seconds": seconds, "fps": fps}
             )
 
-    names = sorted(p.stem for p in previews.glob("*.mlf"))
-    (previews / "index.json").write_text(json.dumps(names))
+    write_preview_index(previews)
     (out / "timings.json").write_text(json.dumps(timings, indent=1))
     print(json.dumps(timings, indent=1))
 

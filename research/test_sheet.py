@@ -7,11 +7,11 @@ Writes the lab previews ``NAME__before`` and ``NAME__model`` for every latent cl
 """
 
 import argparse
-import json
 from pathlib import Path
 
 import numpy as np
 import torch
+from paths import write_preview_index
 from train_picasscii import DATA, FPS
 
 from melies.picasscii import PicassciiDecoder
@@ -37,7 +37,7 @@ def main() -> None:
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 write_mlf(out / f"{name}__{tag}.mlf", model(z.cuda()).to_frames(), FPS)
 
-    (out / "index.json").write_text(json.dumps(sorted(p.stem for p in out.glob("*.mlf"))))
+    write_preview_index(out)
     print(f"{len(clips)} clips: {', '.join(clips)}")
 
 
