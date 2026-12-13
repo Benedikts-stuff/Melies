@@ -82,14 +82,19 @@ def write_mlf(path: Path, frames: Iterable[LayerFrame], fps: float) -> int:
 
 
 def read_mlf(path: Path) -> tuple[dict[str, object], Iterator[LayerFrame]]:
-    """Opens an `.mlf` file and returns its header and a lazy frame iterator."""
-    f = path.open("rb")
-    meta = _read_header(f)
+    """Reads the header of an `.mlf` file and returns it with a lazy frame iterator.
+
+    The file is only held open while the iterator runs.
+    """
+    with path.open("rb") as f:
+        meta = _read_header(f)
+        start = f.tell()
     rows, cols = int(str(meta["rows"])), int(str(meta["cols"]))
     size = rows * cols * BYTES_PER_CELL
 
     def frames() -> Iterator[LayerFrame]:
-        with f:
+        with path.open("rb") as f:
+            f.seek(start)
             while chunk := f.read(size):
                 yield LayerFrame.from_bytes(chunk, rows, cols)
 
@@ -99,6 +104,12 @@ def read_mlf(path: Path) -> tuple[dict[str, object], Iterator[LayerFrame]]:
 def _read_header(f: BinaryIO) -> dict[str, object]:
     if f.read(4) != MAGIC:
         raise ValueError("not an .mlf v3 stream")
-    (length,) = struct.unpack("<I", f.read(4))
-    meta: dict[str, object] = json.loads(f.read(length))
+    field = f.read(4)
+    if len(field) < 4:
+        raise ValueError("truncated .mlf header")
+    (length,) = struct.unpack("<I", field)
+    payload = f.read(length)
+    if len(payload) < length:
+        raise ValueError("truncated .mlf header")
+    meta: dict[str, object] = json.loads(payload)
     return meta

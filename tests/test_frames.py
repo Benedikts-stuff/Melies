@@ -1,3 +1,6 @@
+import gc
+import struct
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -36,6 +39,28 @@ def test_no_frames_leave_no_unreadable_file(tmp_path: Path) -> None:
 
     assert write_mlf(path, [], fps=16.0) == 0
     assert not path.exists()
+
+
+def test_bad_headers_are_rejected_and_no_file_is_left_open(tmp_path: Path) -> None:
+    rng = np.random.default_rng(0)
+    write_mlf(tmp_path / "good.mlf", [_random_frame(rng, 2, 3)], fps=16.0)
+    bad = {
+        "magic.mlf": b"XXXX" + bytes(8),
+        "length.mlf": b"MLF3\x01\x00",
+        "json.mlf": b"MLF3" + struct.pack("<I", 50) + b"{}",
+    }
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        for name, data in bad.items():
+            (tmp_path / name).write_bytes(data)
+            with pytest.raises(ValueError):
+                read_mlf(tmp_path / name)
+        meta, frames = read_mlf(tmp_path / "good.mlf")  # header only, frames never read
+        del frames
+        gc.collect()
+
+    assert meta["rows"] == 2
+    assert not [w for w in caught if issubclass(w.category, ResourceWarning)]
 
 
 def test_truncated_frame_is_rejected() -> None:
