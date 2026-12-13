@@ -136,6 +136,7 @@ def preview(model: PicassciiDecoder, shard: Path) -> None:
     with torch.autocast("cuda", dtype=torch.bfloat16):
         frames = model(z).to_frames()
     out_dir = DATA / "previews"
+    out_dir.mkdir(parents=True, exist_ok=True)
     write_mlf(out_dir / f"{shard.stem}__model.mlf", frames, FPS)
     write_preview_index(out_dir)
     model.train()

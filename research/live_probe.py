@@ -136,6 +136,7 @@ def main() -> None:
 
     decoder = PicassciiDecoder.from_pretrained(checkpoint).cuda().eval()
     previews = DATA / "previews"
+    previews.mkdir(parents=True, exist_ok=True)
     for index, z in enumerate([clips[0], *clips]):  # first pass only warms up cuDNN
         torch.cuda.synchronize()
         start = time.time()

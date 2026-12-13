@@ -26,6 +26,7 @@ def main() -> None:
     args = parser.parse_args()
 
     out = DATA / "previews"
+    out.mkdir(parents=True, exist_ok=True)
     clips = {
         p.stem: torch.from_numpy(np.load(p)).float()[None]
         for p in sorted((DATA / "testset").glob("*.npy"))
