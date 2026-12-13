@@ -192,7 +192,7 @@ class PicassciiDecoder(
     license="mit",
     tags=["dither", "ascii", "video", "wan2.1"],
 ):
-    """Causal 3D decoder: Wan2.1 video latents in, stylization layers out, ~35M parameters."""
+    """Causal 3D decoder: Wan2.1 video latents in, stylization layers out, ~36M parameters."""
 
     def __init__(
         self,
