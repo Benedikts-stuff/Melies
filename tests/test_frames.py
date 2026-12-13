@@ -30,6 +30,14 @@ def test_mlf_roundtrip(tmp_path: Path) -> None:
             np.testing.assert_array_equal(getattr(a, field), getattr(b, field))
 
 
+def test_no_frames_leave_no_unreadable_file(tmp_path: Path) -> None:
+    path = tmp_path / "empty.mlf"
+    path.write_bytes(b"an older clip")
+
+    assert write_mlf(path, [], fps=16.0) == 0
+    assert not path.exists()
+
+
 def test_truncated_frame_is_rejected() -> None:
     with pytest.raises(ValueError, match="expected"):
         LayerFrame.from_bytes(b"\0" * 10, 120, 208)

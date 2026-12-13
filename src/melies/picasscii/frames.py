@@ -64,7 +64,10 @@ def header_bytes(rows: int, cols: int, fps: float) -> bytes:
 
 
 def write_mlf(path: Path, frames: Iterable[LayerFrame], fps: float) -> int:
-    """Streams frames to an `.mlf` file and returns the number written."""
+    """Streams frames to an `.mlf` file and returns the number written.
+
+    The header takes its size from the first frame, so without frames no file is left at `path`.
+    """
     count = 0
     with path.open("wb") as f:
         for frame in frames:
@@ -73,6 +76,8 @@ def write_mlf(path: Path, frames: Iterable[LayerFrame], fps: float) -> int:
                 f.write(header_bytes(rows, cols, fps))
             f.write(frame.to_bytes())
             count += 1
+    if count == 0:
+        path.unlink()
     return count
 
 
