@@ -209,16 +209,16 @@ class PicassciiDecoder(
     ) -> None:
         super().__init__()
         self.config = DecoderConfig(
-            latent_channels,
-            width,
-            latent_blocks,
-            attention_every,
-            heads,
-            mid_width,
-            mid_blocks,
-            fine_width,
-            fine_blocks,
-            checkpointing,
+            latent_channels=latent_channels,
+            width=width,
+            latent_blocks=latent_blocks,
+            attention_every=attention_every,
+            heads=heads,
+            mid_width=mid_width,
+            mid_blocks=mid_blocks,
+            fine_width=fine_width,
+            fine_blocks=fine_blocks,
+            checkpointing=checkpointing,
         )
         self.stem = CausalConv3d(latent_channels, width, (1, 3, 3))
 
