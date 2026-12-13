@@ -14,3 +14,4 @@ stage/public/story
 *.mlf
 stage/.cache/
 .env
+env.local.sh

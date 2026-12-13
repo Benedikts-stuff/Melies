@@ -15,8 +15,8 @@ model_kwargs:
 
 
 # inference
-data_path: /mnt/mimo/melies-data/prompts.txt
-output_folder: /mnt/mimo/melies-data/raw/longlive
+data_path: ${oc.env:MELIES_DATA}/prompts.txt
+output_folder: ${oc.env:MELIES_DATA}/raw/longlive
 inference_iter: -1
 num_output_frames: 21
 use_ema: false
