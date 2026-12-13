@@ -774,6 +774,7 @@ default-groups = ["dev", "longlive", "research"]
 dependencies = [
     { name = "huggingface-hub" },
     { name = "numpy" },
+    { name = "safetensors" },
     { name = "torch" },
 ]
 
@@ -817,6 +818,7 @@ requires-dist = [
     { name = "anthropic", marker = "extra == 'claude'", specifier = ">=2.18.0" },
     { name = "huggingface-hub", specifier = ">=0.26" },
     { name = "numpy", specifier = ">=2.0" },
+    { name = "safetensors", specifier = ">=0.4.3" },
     { name = "torch", specifier = ">=2.6", index = "https://download.pytorch.org/whl/cu128" },
 ]
 provides-extras = ["claude"]
