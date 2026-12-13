@@ -18,6 +18,10 @@ export interface MlfClip {
 }
 
 const MAGIC = "MLF3";
+/** Planes per cell, as in `src/melies/picasscii/frames.py`: dots at dotsPerCell² per cell, color and aux once. */
+const DOT_LAYERS = 3;
+const COLOR_LAYERS = 3;
+const AUX_LAYERS = 2;
 
 interface Layout {
   header: MlfHeader;
@@ -36,15 +40,15 @@ function layout(bytes: Uint8Array): Layout | null {
   if (bytes.length < 8 + length) return null;
   const header = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + length))) as MlfHeader;
   const cells = header.rows * header.cols;
-  const dots = cells * header.dotsPerCell ** 2 * 3;
-  return { header, start: 8 + length, cells, dots, size: dots + 5 * cells };
+  const dots = cells * header.dotsPerCell ** 2 * DOT_LAYERS;
+  return { header, start: 8 + length, cells, dots, size: dots + (COLOR_LAYERS + AUX_LAYERS) * cells };
 }
 
 function frameAt(bytes: Uint8Array, at: number, { cells, dots, size }: Layout): LayerFrame {
   return {
     dots: bytes.subarray(at, at + dots),
-    color: bytes.subarray(at + dots, at + dots + 3 * cells),
-    aux: bytes.subarray(at + dots + 3 * cells, at + size),
+    color: bytes.subarray(at + dots, at + dots + COLOR_LAYERS * cells),
+    aux: bytes.subarray(at + dots + COLOR_LAYERS * cells, at + size),
   };
 }
 
