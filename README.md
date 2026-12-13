@@ -1,176 +1,195 @@
-# Méliès
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
+    <img src=".github/assets/banner-light.svg" alt="Méliès — Tell a story aloud, watch it become a live film in ASCII" width="100%">
+  </picture>
+</p>
 
-Tell a story and watch it become a film drawn in ASCII.
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12">
+  <img src="https://img.shields.io/badge/PyTorch-2.6%2B-EE4C2C?style=flat-square&logo=pytorch&logoColor=white" alt="PyTorch 2.6+">
+  <img src="https://img.shields.io/badge/TypeScript-WebGL2-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript WebGL2">
+  <a href="https://huggingface.co/BNENGL/picasscii"><img src="https://img.shields.io/badge/Hugging%20Face-picasscii-FFD21E?style=flat-square&logo=huggingface&logoColor=white" alt="Hugging Face picasscii"></a>
+  <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License MIT">
+</p>
 
-![A cat lurks on a railing while the narrator reads](docs/img/stage.gif)
+<p align="center"><b>Speak a story and a streaming video model films it live, decoded by a 36M-parameter network straight from latents into an ASCII stage.</b></p>
 
-You speak or read aloud. A language model turns what you said into a shot, a streaming video model
-films it, and a small decoder called **picasscii** turns the video model's latents straight into the
-layers a WebGL stage draws with text characters. Everything visual runs on one graphics card at
-home, at 16 frames a second.
+Text-to-video models render pixels, but a live film drawn in characters needs something else: layers
+that a shader can turn into glyphs, fast enough to keep up with a narrator. In Méliès a language-model
+director turns each spoken sentence into a shot, LongLive films it block by block, and **picasscii**, a
+causal 3D decoder trained for this project, maps the video latents directly to six stylisation layers.
+A WebGL2 stage draws them as a 208 × 120-cell film at 16 frames per second.
 
 The idea comes from a scene in the fourth season of Westworld, where a story is told and a machine
 builds it as a small diorama of sand. The name is Georges Méliès', the stage magician who showed
 around 1900 that a film can be a dream and not only a record.
 
-## Showcase
+<p align="center"><a href="https://melies-orcin.vercel.app"><img src=".github/assets/stage.png" alt="A cat drawn in text characters lurks on a railing while the caption of the narrated sentence runs below" width="85%"></a></p>
+<p align="center"><i>Kafka's "Heimkehr", given to Méliès passage by passage in German and recorded as the stage drew it. Open the <a href="https://melies-orcin.vercel.app">showcase</a> or the <a href=".github/assets/stage.gif">animated clip</a> to see it move.</i></p>
 
-**[melies-orcin.vercel.app](https://melies-orcin.vercel.app)**
+## Highlights
 
-The showcase page plays a recorded story: Franz Kafka's "Heimkehr" (1920), read to Méliès in German,
-one passage per picture. Nothing on the page is computed, it is the film as the stage drew it.
+- **The video is never decoded to pixels.** picasscii replaces the Wan 2.1 VAE decoder: 12 ConvNeXt
+  blocks at latent resolution with spatial attention after every fourth, a ×4 temporal upsample, and
+  two ×2 pixel-shuffle stages (192 and 96 channels) with cross-scale attention. 35.7 M parameters in the
+  default configuration.
+- **Causal in time, so it streams.** Decoding a film block by block gives the same frames as decoding it
+  whole (`4T'-3` frames on the first call, `4T'` after that), which the tests check.
+- **The shot starts before the director has finished.** With Claude the structured JSON answer is
+  streamed; its schema puts `intent`, `transition` and `visual_prompt` first, so the film switches as soon
+  as those are complete. A local OpenAI-compatible model (`json_schema`, not streamed) or no model at all
+  are drop-in alternatives. The timeline supports advance, revise and undo without polluting the narration.
+- **A small binary format for the layers.** `.mlf` v3 stores tone, line and nearness at 2 × 2 dots per
+  cell plus colour, figure matte and glow per cell: 17 bytes per cell. For the showcase every chapter is
+  held still where nothing moves (as the stage does), stored as frame differences and gzipped, which takes
+  an 80-frame chapter from about 34 MB to 1.0–5.4 MB.
+- **The look is a shader, not part of the model,** so it changes without retraining. Each cell sits at its
+  depth, so the picture is a small stage you can turn, not a flat screen.
 
-| | |
-| --- | --- |
-| ![The cat on the railing](docs/img/cat.jpg) | ![The house with the kitchen door](docs/img/house.jpg) |
-| ![Listening at the door](docs/img/door.jpg) | ![If someone opened the door](docs/img/answer.jpg) |
+## Quickstart
 
-To open it locally, start the stage (see below) and go to `http://localhost:5173/showcase.html`.
-`npm --prefix stage run site -- OUT_DIR` builds it as a static site from the packed story in
-`stage/story`, which is also what the host does on every push.
-
-## How it works
-
-```mermaid
-flowchart LR
-    voice([voice or text]) --> whisper[Whisper]
-    whisper --> director[director<br/>language model]
-    director -->|shot prompt| longlive[LongLive<br/>Wan 2.1 latents]
-    longlive -->|latent blocks| picasscii[picasscii]
-    picasscii -->|six layers| stage[WebGL stage<br/>in the browser]
-```
-
-1. **Listen.** Hold space and talk, tap space to keep the microphone open while you read a passage,
-   or type. Speech is transcribed by Whisper on the CPU, so the GPU stays with the picture.
-2. **Direct.** A language model is the director. It decides whether you continue the story, correct
-   the picture ("make it night") or take something back, and writes one shot: who is seen, where,
-   and one camera movement. It also decides whether the shot grows out of the running one or starts
-   a new picture, and remembers what every character looks like.
-3. **Film.** LongLive, a streaming video model on Wan 2.1, films the shot block by block and can
-   switch prompts while it runs. Its latents are never decoded to pixels.
-4. **Decode.** picasscii reads each block of latents and writes layers instead of an image.
-5. **Draw.** The look is a shader. For each of 208 × 120 cells it picks a character: strokes that
-   follow the contours, dots and blocks for the surfaces. Every cell sits at its depth, so the
-   picture is a small stage and not a flat screen.
-
-| Step | Model | Runs on |
-| --- | --- | --- |
-| Speech | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) `small` or `medium` | CPU |
-| Director | Claude Haiku through the API, any OpenAI-compatible local server, or none | API or CPU |
-| Film | [LongLive](https://github.com/NVlabs/LongLive) on Wan 2.1 T2V 1.3B | GPU |
-| Layers | [picasscii](https://huggingface.co/BNENGL/picasscii), 36 M parameters, trained for this project | GPU |
-
-## picasscii
-
-picasscii replaces the video VAE's decoder. It is a causal 3D convolutional network: twelve ConvNeXt
-blocks at latent resolution with spatial attention after every fourth, then two upsampling stages.
-Because it is causal in time it can decode a film block by block, without an end.
-
-For every frame it writes six layers:
-
-![Tone, line, nearness, colour, figure and glow of one frame](docs/img/layers.jpg)
-
-It learned them from a teacher that labels decoded video with depth
-([Depth Anything V2](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf)), scenery
-classes ([UperNet](https://huggingface.co/openmmlab/upernet-convnext-tiny)) and a figure mask
-([BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet)), on 2,865 short scenes generated with
-LongLive. Against that teacher, on 60 scenes it never saw:
-
-| Tone L1 | Depth L1 | Line IoU | Figure IoU | Glow IoU |
-| --- | --- | --- | --- | --- |
-| 0.028 | 0.104 | 0.34 | 0.84 | 0.64 |
-
-Because the look is a shader and not part of the model, it can change without retraining.
-
-## What to expect
-
-Measured on an RTX 3090 with a Ryzen 9 5950X:
-
-- The film runs at 16 frames a second, 208 × 120 cells, and uses about 20 GB of graphics memory.
-- The video model frames people as it likes. In about half of the takes a head touches or leaves
-  the top of the picture, and no wording of the prompt changed that.
-- A running take keeps its figures and its place. A new character or a new place needs a cut, which
-  the director makes, and a cut can change how a character looks.
-- picasscii was trained on LongLive's own, mostly anime-like pictures at one resolution.
-
-## Latency
-
-From the end of a sentence to its first frame on the stage, on the same machine. Each step was
-timed on its own; together they come to about three and a half to four and a half seconds.
-
-| Step | Time | |
-| --- | --- | --- |
-| Speech to text | 1.0 s | Whisper `small` on 8 CPU threads, for a sentence of about six seconds. `medium` takes 2.7 s. The first sentence takes about a second longer, because the language is detected once. |
-| Text to shot | 1.1 to 1.9 s | Claude Haiku, streamed. The film starts as soon as the shot's prompt is complete, before the rest of the answer. Now and then a call takes about 4 s. |
-| Taking the prompt | 0.1 to 0.3 s | The block the video model is working on is dropped. |
-| First frames of the new shot | 1.2 to 1.3 s | LongLive encodes the prompt, rebuilds its memory with it and denoises one block of 12 frames. |
-| Latents to layers | 0.055 s | picasscii, for those 12 frames. Included in the line above. |
-| Showing it | next frame | The stage skips what it still holds of the old shot. |
-
-Once a shot runs, LongLive needs about 0.74 s for a block of 0.75 s of film, so the film keeps up
-with real time. picasscii alone decodes about 220 frames a second and needs about 1.5 GB of
-graphics memory; the rest of the 20 GB is LongLive.
-
-A local language model as the director was tried and is slower on this machine: the film leaves
-only 3 to 4 GB of graphics memory free, and a 7B model that runs partly on the CPU takes five to
-ten seconds for the same shot.
-
-## Run it
-
-You need Python 3.12 with [uv](https://docs.astral.sh/uv/), Node 20 or newer, and a GPU with 24 GB.
+**Watch the recorded story** at [melies-orcin.vercel.app](https://melies-orcin.vercel.app), or build the
+same static site from the packed story in `stage/story`. This part needs only Node (20.19+ or 22.12+, as
+the locked Vite requires) and runs anywhere:
 
 ```bash
-source env.sh    # points caches and weights at a data disk; edit the paths at its top
+npm --prefix stage ci
+npm --prefix stage run site -- ../dist
+python3 -m http.server -d dist 8000    # then open http://localhost:8000
+```
+
+**Run the tests.** `uv.lock` pins CUDA builds of PyTorch, which exist for Linux and Windows only, so the
+Python side needs one of those (no GPU is needed for the tests themselves). The group flags keep `uv run`
+to the dev tools; without them it installs the default research and LongLive groups as well:
+
+```bash
+uv run --no-default-groups --group dev pytest
+uv run --no-default-groups --group dev ruff check .
+npm --prefix stage ci
+npm --prefix stage test
+npm --prefix stage run check
+```
+
+**Run the live system.** It needs Linux, an NVIDIA GPU that can run LongLive (Wan 2.1 T2V 1.3B),
+[uv](https://docs.astral.sh/uv/) and Node 20.19+ or 22.12+. Data, weights and caches live wherever you
+have room: `env.sh` holds placeholder paths, and your own go into an untracked `env.local.sh` next to it,
+which `env.sh` reads after its defaults. The research scripts stop with a message when `MELIES_DATA` or
+`MELIES_MODELS` is unset.
+
+```bash
+cat > env.local.sh <<'EOF'
+export MELIES_DATA=/your/disk/melies-data
+export MELIES_MODELS=/your/disk/melies-models
+export UV_PROJECT_ENVIRONMENT=/your/disk/melies-venv
+export UV_CACHE_DIR=/your/disk/melies-venv-cache
+EOF
+source env.sh
 uv sync
 npm --prefix stage install
 ```
 
 Put the [LongLive](https://github.com/NVlabs/LongLive) checkout and its weights under
-`$MELIES_MODELS/LongLive/LongLive1.0`, and download picasscii:
+`$MELIES_MODELS/LongLive/LongLive1.0` (the config expects `longlive_models/models/longlive_base.pt` and
+`lora.pt` there), then download picasscii and start the film and the stage:
 
 ```bash
-hf download BNENGL/picasscii --local-dir "$MELIES_DATA/picasscii"
-```
-
-Then start the film and the stage:
-
-```bash
+uv run hf download BNENGL/picasscii --local-dir "$MELIES_DATA/picasscii"
 uv run python research/live_test.py "$MELIES_DATA/picasscii" --brain claude
-npm --prefix stage run dev
+npm --prefix stage run dev    # open http://localhost:5173
 ```
 
-Open `http://localhost:5173`. `--brain claude` needs `ANTHROPIC_API_KEY` (an untracked `.env` next to
-`env.sh` is read). `--brain local --brain-model qwen2.5` talks to a local server such as Ollama, and
-`--brain echo` films your words as they are. `--whisper small` is faster than the default `medium`.
+`--brain claude` reads `ANTHROPIC_API_KEY` from the environment (an untracked `.env` next to `env.sh` is
+sourced too). `--brain local --brain-model qwen2.5` talks to an OpenAI-compatible server such as Ollama,
+and `--brain echo` (the default) uses no model: Whisper translates speech into English, and those words,
+or what you type, become the prompt. `--whisper small` is faster than the
+default `medium`.
 
-On the stage:
-
-| Input | What happens |
+| On the stage | What happens |
 | --- | --- |
-| hold space | records while held, one sentence becomes one shot |
+| hold space | records while held; one sentence becomes one shot |
 | tap space | opens the microphone; every further tap films what was read since the last one |
 | enter | type instead of talking |
 | `> a prompt` | typed: goes to the video model word for word, in the running take |
-| `>> a prompt` | the same as a new picture |
+| `>> a prompt` | the same, as a new picture |
 | drag | turns the camera |
 
-## Layout
+## How it works
 
-| Path | What is there |
-| --- | --- |
-| `src/melies/picasscii` | the decoder and the `.mlf` frame format |
-| `src/melies/brain` | the director and the story timeline |
-| `stage/` | the WebGL2 stage, the showcase page and a lab for comparing looks |
-| `research/` | the live server, the teacher, dataset and training scripts |
-| `tests/`, `stage/test/` | tests for both halves |
-
-```bash
-uv run ruff check . && uv run mypy --strict src/melies && uv run pytest
-npm --prefix stage run check && npm --prefix stage test
+```mermaid
+flowchart LR
+    A["voice or text"] --> B["Whisper (CPU)"]
+    B --> C["Director LLM"]
+    C -->|"shot prompt"| D["LongLive / Wan 2.1 latents"]
+    D -->|"latent blocks"| E["picasscii"]
+    E -->|"6 layers, .mlf"| F["WebGL2 stage"]
 ```
 
-## Licence
+The stage records the narrator and posts the audio to a local server, where faster-whisper transcribes
+it on the CPU so the GPU stays with the picture. The director decides whether the sentence continues
+the story, corrects the picture or takes something back, writes one shot and keeps every character's
+look fixed; a new place or a new figure gets a hard cut, because a running LongLive take keeps its
+opening frames in memory. LongLive denoises three latent frames (12 video frames, 0.75 s) per block and
+can switch prompts mid-take; picasscii turns each block into layers, which stream to the browser as
+`.mlf` and are drawn as characters.
 
-MIT, see [LICENSE](LICENSE). LongLive, Wan 2.1, Whisper and the teacher models have their own
-licences. The stage's font is DejaVu Sans Mono. Kafka's text is in the public domain, the English
-version on the showcase page is ours.
+picasscii learned its layers from a teacher that labels decoded video with depth
+([Depth Anything V2](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf)), scenery classes
+([UperNet](https://huggingface.co/openmmlab/upernet-convnext-tiny)) and a figure mask
+([BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet), pinned to a fixed revision because its repo code
+runs on load). The training loss combines motion-weighted L1 on tone and depth, an L1 on their spatial
+gradients, BCE plus soft Dice on the sparse line, figure and glow layers, and a temporal term against
+flicker.
+
+## Results
+
+<p align="center"><img src=".github/assets/layers.jpg" alt="Tone, line, nearness, colour, figure and glow of one frame" width="85%"></p>
+<p align="center"><i>The six layers picasscii writes for one frame: tone, line, nearness, colour, figure and glow.</i></p>
+
+| | | Source |
+| --- | --- | --- |
+| Decoder size | 35,708,273 parameters (default config) | `src/melies/picasscii/decoder.py` |
+| Live film | 120 × 208 cells at 16 fps, 17 bytes per cell | `research/live_probe.py`, `research/live_test.py`, `src/melies/picasscii/frames.py` |
+| Showcase | 7 chapters × 80 frames, 1.0–5.4 MB each packed (about 34 MB raw) | `stage/story/`, `stage/site.ts` |
+| Streaming | block-by-block decoding equals whole-film decoding | `tests/test_decoder.py` |
+| Tests | 27 Python tests, 11 stage tests | `tests/`, `stage/test/` |
+
+Four more stills from the same story:
+
+| | |
+| --- | --- |
+| ![The cat on the railing](.github/assets/cat.jpg) | ![The house with the kitchen door](.github/assets/house.jpg) |
+| ![Listening at the door](.github/assets/door.jpg) | ![If someone opened the door](.github/assets/answer.jpg) |
+
+Limitations: a running take cannot bring in a new character or place, so the director cuts, and a cut can
+change how a character looks. picasscii was trained at the live resolution only, mostly on LongLive's
+own anime-styled pictures. The glyph set includes Unicode shade and box-drawing characters, so "ASCII" is
+the style rather than strict 7-bit ASCII.
+
+## Project structure
+
+```text
+src/melies/picasscii/   the decoder and the .mlf frame format
+src/melies/brain/       the director (Claude, local, echo) and the story timeline
+research/               live server, LongLive probe, teacher, dataset builders, training, story export
+research/paths.py       MELIES_DATA / MELIES_MODELS from the environment
+stage/                  WebGL2 stage (index), showcase page, lab for comparing looks
+stage/story/            the packed showcase clips and their text
+tests/, stage/test/     Python and TypeScript tests
+env.sh                  environment for the live system (own paths go in env.local.sh)
+```
+
+## Background
+
+A personal project from 2026. The decoder weights are published on Hugging Face as
+[BNENGL/picasscii](https://huggingface.co/BNENGL/picasscii), and the showcase is a static site built
+from this repository. The showcase text is Franz Kafka's "Heimkehr" (1920, public domain), given to Méliès in
+German; the English version on the page is the project's own translation.
+
+## License
+
+Released under the MIT license — see [LICENSE](LICENSE). LongLive, Wan 2.1, Whisper and the teacher
+models have their own licences, and the stage's font is DejaVu Sans Mono under its own licence
+(`stage/public/fonts/DejaVu-LICENSE.txt`).
+
+<p align="center"><sub>Built by <a href="https://github.com/Benedikts-stuff">Benedikt Engel</a></sub></p>
