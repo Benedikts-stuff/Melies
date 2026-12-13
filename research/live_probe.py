@@ -23,12 +23,13 @@ import peft
 import torch
 from longlive_prompts import STYLE
 from omegaconf import OmegaConf
+from paths import data_dir, models_dir
 
 from melies.picasscii import PicassciiDecoder
 from melies.picasscii.frames import write_mlf
 
-MODELS = Path(os.environ.get("MELIES_MODELS", "/mnt/mimo/melies-models"))
-DATA = Path(os.environ.get("MELIES_DATA", "/mnt/mimo/melies-data"))
+MODELS = models_dir()
+DATA = data_dir()
 LONGLIVE = MODELS / "LongLive" / "LongLive1.0"
 CONFIG = Path(__file__).with_name("longlive_inference.yaml").resolve()
 

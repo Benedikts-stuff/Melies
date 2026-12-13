@@ -9,7 +9,6 @@ matte and glow per cell. Dithering and palette are applied later by the stage sh
 
 import argparse
 import json
-import os
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +17,7 @@ import cv2
 import numpy as np
 import torch
 import torch.nn.functional as F
+from paths import data_dir
 from transformers import (
     AutoModelForDepthEstimation,
     AutoModelForImageSegmentation,
@@ -352,7 +352,7 @@ def main() -> None:
     parser.add_argument("clips", nargs="*", type=Path)
     args = parser.parse_args()
 
-    data = Path(os.environ.get("MELIES_DATA", "/mnt/mimo/melies-data"))
+    data = data_dir()
     clips = args.clips or sorted((data / "clips").glob("*.mp4"))
     out_dir = data / "previews"
     out_dir.mkdir(parents=True, exist_ok=True)

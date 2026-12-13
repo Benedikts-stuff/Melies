@@ -16,20 +16,20 @@ the stage shows the model next to its teacher.
 import argparse
 import json
 import math
-import os
 import time
 from pathlib import Path
 
 import numpy as np
 import torch
 import torch.nn.functional as F
+from paths import data_dir
 from torch.utils.data import DataLoader, Dataset
 
 from melies.picasscii import PicassciiDecoder
 from melies.picasscii.decoder import LayerSurface
 from melies.picasscii.frames import write_mlf
 
-DATA = Path(os.environ.get("MELIES_DATA", "/mnt/mimo/melies-data"))
+DATA = data_dir()
 FPS = 16.0
 LAMBDA = {"tone": 1.0, "depth": 2.0, "line": 1.5, "edges": 2.0, "color": 1.0, "aux": 1.5,
           "flicker": 1.0}  # fmt: skip

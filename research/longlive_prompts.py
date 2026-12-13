@@ -4,9 +4,9 @@ Usage: ``uv run research/longlive_prompts.py [--count 300]`` -> ``$MELIES_DATA/p
 """
 
 import argparse
-import os
 import random
-from pathlib import Path
+
+from paths import data_dir
 
 STYLE = (
     "High-end 2D anime film art in the style of Makoto Shinkai and Satoshi Kon, clean contour "
@@ -170,7 +170,7 @@ def main() -> None:
     rng = random.Random(args.seed)
     prompts = sorted({prompt(rng) for _ in range(args.count * 3)})[: args.count]
     rng.shuffle(prompts)
-    out = Path(os.environ.get("MELIES_DATA", "/mnt/mimo/melies-data")) / "prompts.txt"
+    out = data_dir() / "prompts.txt"
     out.write_text("\n".join(prompts) + "\n")
     print(f"{len(prompts)} prompts -> {out}")
 

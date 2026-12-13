@@ -7,11 +7,11 @@ Sources: Pexels (Pexels license) for photographic archetypes, and the Blender St
 movie "Spring" (CC-BY 4.0, (c) Blender Foundation) for the painterly diorama/anime style.
 """
 
-import os
 import urllib.request
 from pathlib import Path
 
 import cv2
+from paths import data_dir
 
 PEXELS = {
     "office_laptop": 7988266,
@@ -65,7 +65,7 @@ def cut_scene(source: Path, start: float, target: Path) -> None:
 
 
 def main() -> None:
-    data = Path(os.environ.get("MELIES_DATA", "/mnt/mimo/melies-data"))
+    data = data_dir()
     clips = data / "clips"
     clips.mkdir(parents=True, exist_ok=True)
 

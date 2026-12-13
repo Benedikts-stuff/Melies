@@ -14,7 +14,6 @@ shard folder reaches the disk budget.
 """
 
 import argparse
-import os
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -23,10 +22,11 @@ import cv2
 import numpy as np
 import torch
 import torch.nn.functional as F
+from paths import data_dir, models_dir
 from teacher_shader import FPS, TeacherShader, _fit
 
-MODELS = Path(os.environ.get("MELIES_MODELS", "/mnt/mimo/melies-models"))
-DATA = Path(os.environ.get("MELIES_DATA", "/mnt/mimo/melies-data"))
+MODELS = models_dir()
+DATA = data_dir()
 sys.path.insert(0, str(MODELS / "LongLive" / "LongLive1.0"))
 
 from wan.modules.vae import _video_vae  # noqa: E402
