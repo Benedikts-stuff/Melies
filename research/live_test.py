@@ -315,6 +315,10 @@ def replay(
 ) -> Iterator[list[LayerFrame]]:
     """Stand-in for `live`: one stored scene per sentence, played back and forth without a jump."""
     files = scenes or sorted((DATA / "val").glob("*.npz"))
+    if not files:
+        raise SystemExit(
+            f"nothing to replay: name scenes after --replay or put shards in {DATA / 'val'}"
+        )
     while True:
         turn, beat = narration.prompt()[0], narration.beats
         narration.filmed(turn)
