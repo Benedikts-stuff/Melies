@@ -132,6 +132,24 @@ def test_claude_brain_streams_and_shows_the_shot_before_the_answer_ends() -> Non
         brain.direct("a fox", StoryTimeline(WorldState()))
 
 
+def test_claude_brain_reports_an_unreadable_answer_as_a_brain_error() -> None:
+    whole = json.dumps(_answer())
+    broken = [
+        whole[: whole.index("runs")],  # cut off in the shot, yet Claude says it ended its turn
+        whole.replace("A red fox runs", "A red \\q fox runs", 1),  # invalid escape in the shot
+    ]
+    seen: list[str] = []
+
+    def stream(**kwargs: Any) -> FakeStream:
+        return FakeStream(broken.pop(0), "end_turn")
+
+    brain = ClaudeBrain(client=SimpleNamespace(messages=SimpleNamespace(stream=stream)))
+    for _ in range(2):
+        with pytest.raises(BrainError, match="unreadable"):
+            brain.direct("a fox", StoryTimeline(WorldState()), lambda *shot: seen.append(shot[2]))
+    assert seen == []
+
+
 def test_local_brain_talks_to_an_openai_compatible_server() -> None:
     seen: list[dict[str, Any]] = []
 

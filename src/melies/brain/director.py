@@ -174,8 +174,12 @@ class StoryBrain:
             shot = _SHOT.search(text)
             known = shot and shot["intent"] in set(Intent) and shot["transition"] in set(Transition)
             if shot and known and on_shot and not shown:
-                shown.append(json.loads(shot["prompt"]))
-                on_shot(Intent(shot["intent"]), Transition(shot["transition"]), shown[0])
+                try:
+                    prompt = json.loads(shot["prompt"])
+                except ValueError:  # not a valid JSON string; the whole answer is judged later
+                    return
+                shown.append(prompt)
+                on_shot(Intent(shot["intent"]), Transition(shot["transition"]), prompt)
 
         answer = self.ask(json.dumps(request, ensure_ascii=False), glimpse)
         direction = self._direction(answer, world)
@@ -269,7 +273,10 @@ class ClaudeBrain(StoryBrain):
 
         if stopped != "end_turn":
             raise BrainError(f"Claude stopped with {stopped!r}")
-        answer: dict[str, Any] = json.loads(text)
+        try:
+            answer: dict[str, Any] = json.loads(text)
+        except ValueError as error:
+            raise BrainError(f"Claude: unreadable answer: {error}") from error
         return answer
 
 
