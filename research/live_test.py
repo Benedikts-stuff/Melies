@@ -185,6 +185,11 @@ class Hub:
             for stage in self.stages:
                 stage.put(data)
 
+    def leave(self, stage: queue.Queue[bytes]) -> None:
+        """Forgets a stage that disconnected; `send` may be handing out frames meanwhile."""
+        with self.lock:
+            self.stages.discard(stage)
+
     def join(self, stage: queue.Queue[bytes], at: int) -> tuple[int, bytes]:
         """Next piece for a stage that watches from frame `at`: ``(frames, data)``.
 
@@ -401,7 +406,7 @@ def serve(narration: Narration, hub: Hub, whisper: WhisperModel, port: int) -> N
             except (BrokenPipeError, ConnectionResetError):
                 pass
             finally:
-                hub.stages.discard(frames)
+                hub.leave(frames)
 
         def reply(self, answer: dict[str, object]) -> None:
             body = json.dumps(answer).encode()
