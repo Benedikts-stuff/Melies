@@ -238,16 +238,20 @@ class ClaudeBrain(StoryBrain):
     """Claude through the Anthropic API.
 
     Needs ``pip install melies[claude]`` and credentials in the environment
-    (``ANTHROPIC_API_KEY``).
+    (``ANTHROPIC_API_KEY``), unless a `client` is passed in.
     """
 
     def __init__(self, model: str = CLAUDE_MODEL, client: Any = None) -> None:
-        import anthropic
-
-        self._errors = (anthropic.APIConnectionError, anthropic.APIStatusError)
-        self.client: anthropic.Anthropic = client or anthropic.Anthropic(
-            timeout=30.0, max_retries=1
-        )
+        self._errors: tuple[type[Exception], ...] = ()
+        try:
+            import anthropic
+        except ImportError:
+            if client is None:
+                raise
+        else:
+            self._errors = (anthropic.APIConnectionError, anthropic.APIStatusError)
+            client = client or anthropic.Anthropic(timeout=30.0, max_retries=1)
+        self.client: Any = client
         self.model = model
 
     def ask(self, request: str, glimpse: Callable[[str], None]) -> dict[str, Any]:
