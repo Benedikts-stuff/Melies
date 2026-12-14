@@ -5,6 +5,7 @@ import { Steady } from "./steady";
 export interface Chapter {
   clip: string;
   text: string;
+  mood?: string;
   /** How the sentence was given; "voice" shows it as heard, anything else as typed. */
   input?: "voice" | "text";
 }

@@ -2,6 +2,7 @@ import { buildAtlas, loadFont } from "./gl/atlas";
 import { ASCII_GLYPHS, StageRenderer, type StageOptions } from "./gl/renderer";
 import { FILM_LOOK } from "./look";
 import type { MlfClip, MlfHeader } from "./mlf";
+import { Ambience } from "./sound";
 import { bounce, loadClip, loadStory, written, type Chapter } from "./story";
 import "./ui/showcase.css";
 
@@ -36,6 +37,9 @@ const unwrittenPart = document.querySelector<HTMLElement>("#unwritten")!;
 const hint = document.querySelector<HTMLElement>("#hint")!;
 const ticks = document.querySelector<HTMLElement>("#chapters")!;
 const pause = document.querySelector<HTMLButtonElement>("#pause")!;
+const sound = document.querySelector<HTMLButtonElement>("#sound")!;
+const ambience = new Ambience();
+ambience.setMood("calm");
 
 let chapters: Chapter[] = [];
 let sections: HTMLElement[] = [];
@@ -89,6 +93,7 @@ async function cut(index: number): Promise<void> {
   playing = { clip, shown: -1 };
   clock = 0;
   cutting = false;
+  ambience.setMood(chapters[index]?.mood ?? "calm");
   mark("film", String(index));
 }
 
@@ -259,20 +264,60 @@ function layOut(): void {
   sections = Array.from(document.querySelectorAll<HTMLElement>("[data-stage]:not(body)"));
 }
 
+function bindSound(): void {
+  let on = false;
+  try {
+    on = localStorage.getItem("melies.showcase.sound") === "on";
+  } catch {
+    // Private windows may refuse storage.
+  }
+  const start = (): void => {
+    try {
+      ambience.start();
+    } catch {
+      // Browsers without Web Audio leave the film silent.
+    }
+  };
+  const set = (next: boolean, gesture: boolean): void => {
+    on = next;
+    sound.setAttribute("aria-pressed", String(on));
+    ambience.setMuted(!on);
+    if (on && gesture) start();
+    try {
+      localStorage.setItem("melies.showcase.sound", on ? "on" : "off");
+    } catch {
+      // Private windows may refuse storage.
+    }
+  };
+
+  set(on, false);
+  sound.addEventListener("click", () => set(!on, true));
+  for (const gesture of ["keydown", "pointerdown"] as const) {
+    window.addEventListener(gesture, () => on && start(), { once: true });
+  }
+  window.addEventListener("keydown", (e) => {
+    if (e.key.toLowerCase() === "m" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      set(!on, true);
+    }
+  });
+}
+
 async function main(): Promise<void> {
   // Bound before anything is loaded, so an early click or key is not lost.
   setStroll(stroll.on);
+  bindSound();
   window.addEventListener("click", (e) => {
-    const link = e.target instanceof Element && e.target.closest("a");
-    if (e.button === 0 && !link) setStroll(!stroll.on);
+    const own = e.target instanceof Element && e.target.closest("a, #sound");
+    if (e.button === 0 && !own) setStroll(!stroll.on);
   });
   window.addEventListener("keydown", (e) => {
     if (e.code !== "Space") return;
     e.preventDefault();
-    setStroll(!stroll.on);
+    if (!e.repeat) setStroll(!stroll.on);
   });
   atlas = buildAtlas(gl, ASCII_GLYPHS, await loadFont("fonts/DejaVuSansMono.ttf"));
   chapters = await loadStory(STORY).catch(() => []);
+  if (chapters[0]?.mood) ambience.setMood(chapters[0].mood);
   layOut();
   fitCanvas();
   window.addEventListener("resize", fitCanvas);

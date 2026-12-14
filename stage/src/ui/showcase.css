@@ -119,11 +119,16 @@ p {
   letter-spacing: 0.02em;
 }
 
-#pause {
+.controls {
   position: fixed;
   left: 32px;
   bottom: 26px;
   z-index: 2;
+  display: flex;
+  gap: 24px;
+}
+
+.controls button {
   padding: 0;
   border: 0;
   background: none;
@@ -134,8 +139,9 @@ p {
   transition: color 0.3s;
 }
 
-#pause:hover,
-#pause:focus-visible {
+.controls button:hover,
+.controls button:focus-visible,
+#sound[aria-pressed="true"] {
   color: var(--ink);
 }
 
@@ -400,6 +406,12 @@ body[data-writing="true"][data-input="voice"] #talk::after {
   }
 
   header nav {
+    gap: 18px;
+  }
+
+  .controls {
+    left: 24px;
+    bottom: 14px;
     gap: 18px;
   }
 

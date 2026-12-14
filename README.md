@@ -59,6 +59,32 @@ npm --prefix stage run site -- ../dist
 python3 -m http.server -d dist 8000    # then open http://localhost:8000
 ```
 
+**Use picasscii on its own.** The core package depends only on PyTorch, NumPy, `huggingface_hub` and
+`safetensors`, so picasscii can decode any Wan 2.1 latents `(B, 16, T', H', W')` without LongLive or the
+rest of the live setup:
+
+```bash
+pip install "git+https://github.com/Benedikts-stuff/Melies.git"
+```
+
+```python
+from pathlib import Path
+import torch
+from melies.picasscii import PicassciiDecoder
+from melies.picasscii.frames import write_mlf
+
+decoder = PicassciiDecoder.from_pretrained("BNENGL/picasscii").to(latents.device).eval()
+
+with torch.no_grad():
+    surface = decoder(latents)  # dots (tone, line, nearness), color, aux (figure, glow)
+write_mlf(Path("clip.mlf"), surface.to_frames(), fps=16.0)
+
+# Or block by block while a causal model generates:
+decoder.start_stream()
+for block in latent_blocks:
+    frames = decoder.stream(block).to_frames()
+```
+
 **Run the tests.** `uv.lock` pins CUDA builds of PyTorch, which exist for Linux and Windows only, so the
 Python side needs one of those (no GPU is needed for the tests themselves). The group flags keep `uv run`
 to the dev tools; without them it installs the default research and LongLive groups as well:
